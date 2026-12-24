@@ -2,7 +2,7 @@
 
 WizVid is a powerful and visually enchanting video downloader designed with a dark fantasy-themed GUI. It leverages the capabilities of `yt-dlp` and `ffmpeg` to download and convert videos from a variety of platforms including YouTube. Whether you're saving lectures, songs, or full HD videos, WizVid makes the process feel like magic.
 
-![wizvid banner](assets/github_banner.jpg)
+![wizvid banner](assets/wizvid_banner3.png)
 
 ---
 
