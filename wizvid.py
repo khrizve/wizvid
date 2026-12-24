@@ -10,6 +10,7 @@ import tarfile
 import urllib.request
 import subprocess
 import platform
+import tempfile
 
 from yt_dlp.utils import DownloadCancelled
 
@@ -48,10 +49,31 @@ def _ytdlp_user_vendor_dir():
     return os.path.join(os.path.expanduser('~'), '.local', 'share', 'wizvid', 'vendor')
 
 
-def _ytdlp_is_system_bundled():
-    """True when the loaded yt-dlp came from the packaged vendor directory."""
-    return os.path.abspath(yt_dlp.__file__).startswith(
-        os.path.abspath(_ytdlp_system_vendor_dir()) + os.sep)
+def _ytdlp_is_vendored():
+    """True when the loaded yt-dlp came from the system or user vendor directory."""
+    ytdlp_path = os.path.abspath(yt_dlp.__file__)
+    return any(
+        ytdlp_path.startswith(os.path.abspath(d) + os.sep)
+        for d in (_ytdlp_system_vendor_dir(), _ytdlp_user_vendor_dir())
+    )
+
+
+def _parse_ytdlp_version(version_str):
+    """Parse a yt-dlp version string (e.g. '2026.08.19' or '2026.8.19')
+    into a comparable tuple with leading zeros normalized."""
+    parts = []
+    for token in re.split(r'[.\-_]+', str(version_str).strip()):
+        if not token:
+            continue
+        if token.isdigit():
+            parts.append((0, int(token), ''))
+        else:
+            m = re.match(r'^([a-zA-Z]+)(\d+)$', token)
+            if m:
+                parts.append((1, int(m.group(2)), m.group(1).lower()))
+            else:
+                parts.append((1, 0, token.lower()))
+    return tuple(parts)
 
 
 class YtDlpUpdateWorker(QObject):
@@ -67,14 +89,16 @@ class YtDlpUpdateWorker(QObject):
             current_version = yt_dlp.version.__version__
             self.status.emit(f"Checking yt-dlp version (installed: {current_version}) ...")
 
-            with urllib.request.urlopen(
-                "https://pypi.org/pypi/yt-dlp/json", timeout=10
-            ) as resp:
+            req = urllib.request.Request(
+                "https://pypi.org/pypi/yt-dlp/json",
+                headers={"User-Agent": "WizVid"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
                 data = resp.read()
 
             latest_version = json.loads(data)["info"]["version"]
 
-            if latest_version == current_version:
+            if _parse_ytdlp_version(latest_version) <= _parse_ytdlp_version(current_version):
                 self.status.emit(f"yt-dlp is up to date ({current_version})")
                 self.up_to_date.emit(current_version)
                 return
@@ -85,20 +109,56 @@ class YtDlpUpdateWorker(QObject):
             )
             self.update_found.emit(current_version, latest_version)
 
-            if _ytdlp_is_system_bundled():
+            if getattr(sys, 'frozen', False):
+                err = "In-app yt-dlp updates are not supported in standalone frozen builds."
+                self.status.emit(f"yt-dlp update failed: {err}")
+                self.update_failed.emit(err)
+                return
+
+            if _ytdlp_is_vendored():
                 # /usr/share is not writable and the system python is PEP 668
                 # managed, so install into the user vendor dir instead. The
                 # launcher puts that dir on PYTHONPATH ahead of the bundled copy.
                 target = _ytdlp_user_vendor_dir()
+                parent = os.path.dirname(target)
+                os.makedirs(parent, exist_ok=True)
+                staging = tempfile.mkdtemp(prefix='vendor.new.', dir=parent)
+                backup = os.path.join(parent, f'vendor.old.{os.getpid()}')
                 self.status.emit(f"Installing yt-dlp {latest_version} into {target} ...")
-                shutil.rmtree(target, ignore_errors=True)
-                cmd = [sys.executable, "-m", "pip", "install", "--quiet",
-                       "--upgrade", "--target", target, "--no-deps",
-                       f"yt-dlp=={latest_version}"]
-            else:
-                cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"]
+                try:
+                    cmd = [sys.executable, "-m", "pip", "install", "--quiet",
+                           "--upgrade", "--target", staging, "--no-deps",
+                           f"yt-dlp=={latest_version}"]
+                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                    if result.returncode != 0 or not os.path.isdir(os.path.join(staging, 'yt_dlp')):
+                        err = result.stderr.strip() or result.stdout.strip() or "pip install did not produce yt_dlp package"
+                        self.status.emit(f"yt-dlp update failed: {err}")
+                        self.update_failed.emit(err)
+                        return
 
-            result = subprocess.run(cmd, capture_output=True, text=True)
+                    shutil.rmtree(backup, ignore_errors=True)
+                    moved_old = False
+                    if os.path.exists(target):
+                        os.replace(target, backup)
+                        moved_old = True
+                    try:
+                        os.replace(staging, target)
+                    except Exception:
+                        if moved_old and os.path.exists(backup) and not os.path.exists(target):
+                            os.replace(backup, target)
+                        raise
+                    finally:
+                        shutil.rmtree(backup, ignore_errors=True)
+                finally:
+                    if os.path.exists(staging):
+                        shutil.rmtree(staging, ignore_errors=True)
+
+                self.status.emit(f"yt-dlp updated to {latest_version} successfully!")
+                self.update_done.emit(latest_version)
+                return
+
+            cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             if result.returncode == 0:
                 self.status.emit(f"yt-dlp updated to {latest_version} successfully!")
                 self.update_done.emit(latest_version)
@@ -1072,6 +1132,10 @@ class VideoDownloader(QWidget):
         self.history = self._load_history()
         self.tray_icon = None
         self._cancelling_all = False
+        self.ytdlp_update_thread = None
+        self.ytdlp_update_worker = None
+        self._ytdlp_check_running = False
+        self._ytdlp_check_manual = False
 
         self.init_ui()
         self.apply_theme(self.theme_name)
@@ -1082,7 +1146,7 @@ class VideoDownloader(QWidget):
 
         self._start_ffmpeg_setup()
         if self.auto_update_ytdlp:
-            self._start_ytdlp_update_check()
+            self._start_ytdlp_update_check(manual=False)
         if self.minimize_to_tray:
             self._setup_tray_icon()
 
@@ -1158,31 +1222,95 @@ class VideoDownloader(QWidget):
             self._log('ffmpeg could not be found or downloaded; '
                        'audio extraction/merging may not work.')
 
-    def _start_ytdlp_update_check(self):
-        self.ytdlp_update_thread = QThread()
-        self.ytdlp_update_worker = YtDlpUpdateWorker()
-        self.ytdlp_update_worker.moveToThread(self.ytdlp_update_thread)
-        self.ytdlp_update_thread.started.connect(self.ytdlp_update_worker.run)
-        self.ytdlp_update_worker.status.connect(self._log)
-        self.ytdlp_update_worker.update_found.connect(
-            lambda cur, latest: self._log(f'yt-dlp update found: {cur} -> {latest}'))
-        self.ytdlp_update_worker.update_done.connect(self._on_ytdlp_update_done)
-        self.ytdlp_update_worker.up_to_date.connect(
-            lambda v: self._log(f'yt-dlp {v} is up to date.'))
-        self.ytdlp_update_worker.update_failed.connect(
-            lambda e: self._log(f'yt-dlp update check failed: {e}'))
-        self.ytdlp_update_worker.update_done.connect(self.ytdlp_update_thread.quit)
-        self.ytdlp_update_worker.update_failed.connect(self.ytdlp_update_thread.quit)
-        self.ytdlp_update_worker.up_to_date.connect(self.ytdlp_update_thread.quit)
-        self.ytdlp_update_thread.finished.connect(self.ytdlp_update_worker.deleteLater)
-        self.ytdlp_update_thread.finished.connect(self.ytdlp_update_thread.deleteLater)
-        self.ytdlp_update_thread.start()
+    def _start_ytdlp_update_check(self, manual=False):
+        if self._ytdlp_check_running:
+            if manual:
+                self._ytdlp_check_manual = True
+            return
+
+        self._ytdlp_check_running = True
+        self._ytdlp_check_manual = bool(manual)
+        if hasattr(self, 'check_update_btn'):
+            self.check_update_btn.setEnabled(False)
+            self.check_update_btn.setText(' Checking...')
+        if hasattr(self, 'ytdlp_status_label'):
+            self.ytdlp_status_label.setText('Checking for yt-dlp updates...')
+
+        thread = QThread()
+        worker = YtDlpUpdateWorker()
+        self.ytdlp_update_thread = thread
+        self.ytdlp_update_worker = worker
+        worker.moveToThread(thread)
+
+        thread.started.connect(worker.run)
+        worker.status.connect(self._on_ytdlp_status)
+        worker.update_found.connect(self._on_ytdlp_update_found)
+        worker.up_to_date.connect(self._on_ytdlp_up_to_date)
+        worker.update_done.connect(self._on_ytdlp_update_done)
+        worker.update_failed.connect(self._on_ytdlp_update_failed)
+
+        worker.update_done.connect(thread.quit)
+        worker.update_failed.connect(thread.quit)
+        worker.up_to_date.connect(thread.quit)
+        thread.finished.connect(
+            lambda t=thread, w=worker: self._on_ytdlp_check_finished(t, w))
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _on_ytdlp_status(self, message):
+        self._log(message)
+        if hasattr(self, 'ytdlp_status_label'):
+            self.ytdlp_status_label.setText(message)
+
+    def _on_ytdlp_update_found(self, current, latest):
+        self._log(f'yt-dlp update found: {current} -> {latest}')
+        if hasattr(self, 'check_update_btn'):
+            self.check_update_btn.setText(' Updating...')
+        if hasattr(self, 'ytdlp_status_label'):
+            self.ytdlp_status_label.setText(
+                f'Updating yt-dlp {current} -> {latest}...')
+
+    def _on_ytdlp_up_to_date(self, version):
+        self._log(f'yt-dlp {version} is up to date.')
+        if hasattr(self, 'ytdlp_status_label'):
+            self.ytdlp_status_label.setText(f'yt-dlp v{version} is up to date.')
+        if self._ytdlp_check_manual:
+            QMessageBox.information(
+                self, 'yt-dlp Up to Date',
+                f'yt-dlp ({version}) is already up to date.')
 
     def _on_ytdlp_update_done(self, new_version):
+        if hasattr(self, 'ytdlp_status_label'):
+            self.ytdlp_status_label.setText(
+                f'yt-dlp updated to v{new_version} (restart WizVid to apply).')
         QMessageBox.information(
             self, 'yt-dlp Updated',
             f'yt-dlp has been updated to version {new_version}.\n'
             'Please restart WizVid to use the new version.')
+
+    def _on_ytdlp_update_failed(self, err):
+        self._log(f'yt-dlp update check failed: {err}')
+        if hasattr(self, 'ytdlp_status_label'):
+            first_line = str(err).strip().splitlines()[0] if str(err).strip() else 'Unknown error'
+            if len(first_line) > 120:
+                first_line = first_line[:117] + '...'
+            self.ytdlp_status_label.setText(f'yt-dlp update check failed: {first_line}')
+        if self._ytdlp_check_manual:
+            QMessageBox.warning(
+                self, 'yt-dlp Update Failed',
+                f'Could not check or update yt-dlp:\n\n{err}')
+
+    def _on_ytdlp_check_finished(self, thread, worker):
+        self._ytdlp_check_running = False
+        self._ytdlp_check_manual = False
+        if self.ytdlp_update_thread is thread:
+            self.ytdlp_update_thread = None
+        if self.ytdlp_update_worker is worker:
+            self.ytdlp_update_worker = None
+        if hasattr(self, 'check_update_btn'):
+            self.check_update_btn.setEnabled(True)
+            self.check_update_btn.setText(' Check for yt-dlp Updates')
 
     # ------------------------------------------------------------------
     # UI construction
@@ -2139,15 +2267,20 @@ class VideoDownloader(QWidget):
         credit_lbl = QLabel('<a href="https://rizve.netlify.app/" style="color:#8b5cf6;">Visit creator\'s page</a>')
         credit_lbl.setOpenExternalLinks(True)
         abt.addWidget(credit_lbl)
+        self.ytdlp_status_label = QLabel(f'yt-dlp v{yt_dlp.version.__version__}')
+        self.ytdlp_status_label.setObjectName('muted')
+        self.ytdlp_status_label.setWordWrap(True)
+        abt.addWidget(self.ytdlp_status_label)
         about_btns = QHBoxLayout()
-        check_update_btn = QPushButton(' Check for yt-dlp Updates')
-        set_btn_icon(check_update_btn, 'refresh-cw', 14, 'text')
-        check_update_btn.clicked.connect(self._start_ytdlp_update_check)
+        self.check_update_btn = QPushButton(' Check for yt-dlp Updates')
+        set_btn_icon(self.check_update_btn, 'refresh-cw', 14, 'text')
+        self.check_update_btn.clicked.connect(
+            lambda _=False: self._start_ytdlp_update_check(manual=True))
         reset_btn = QPushButton(' Reset All Settings')
         reset_btn.setObjectName('dangerBtn')
         set_btn_icon(reset_btn, 'rotate-ccw', 14, 'danger')
         reset_btn.clicked.connect(self._reset_settings)
-        about_btns.addWidget(check_update_btn)
+        about_btns.addWidget(self.check_update_btn)
         about_btns.addWidget(reset_btn)
         abt.addLayout(about_btns)
         layout.addWidget(about_card)
