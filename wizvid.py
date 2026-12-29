@@ -3315,6 +3315,8 @@ class VideoDownloader(QWidget):
         super().resizeEvent(event)
         if hasattr(self, 'drop_overlay') and self.drop_overlay is not None:
             self.drop_overlay.setGeometry(self.rect())
+        if hasattr(self, 'clipboard_chip') and self.clipboard_chip.isVisible():
+            self._update_clipboard_url_elide()
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -3385,6 +3387,18 @@ class VideoDownloader(QWidget):
                 self._dismissed_clipboard_url = self._clipboard_url
                 self.clipboard_chip.setVisible(False)
 
+    def _update_clipboard_url_elide(self):
+        if not self._clipboard_url or not hasattr(self, 'clip_url_lbl'):
+            return
+        avail = self.clip_url_lbl.width() - 4
+        if avail > 40:
+            txt = self.clip_url_lbl.fontMetrics().elidedText(
+                self._clipboard_url, Qt.TextElideMode.ElideMiddle, avail)
+        else:
+            u = self._clipboard_url
+            txt = u if len(u) <= 44 else f'{u[:22]}…{u[-18:]}'
+        self.clip_url_lbl.setText(txt)
+
     def _check_clipboard(self):
         if not hasattr(self, 'clipboard_chip'):
             return
@@ -3425,11 +3439,11 @@ class VideoDownloader(QWidget):
             self.clip_icon.setProperty('wiz_icon_color', None)
         apply_widget_icon(self.clip_icon)
         self.clip_title.setText(f'{label} link in clipboard')
-        self.clip_url_lbl.setText(url)
         self.clip_url_lbl.setToolTip(url)
         self.clip_action_btn.setText(
             'Add to Batch' if self.batch_toggle_btn.isChecked() else 'Paste && Parse')
         self.clipboard_chip.setVisible(True)
+        self._update_clipboard_url_elide()
 
     def _apply_clipboard_url(self):
         url = self._clipboard_url
