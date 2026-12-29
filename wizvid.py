@@ -8,6 +8,7 @@ import shutil
 import zipfile
 import tarfile
 import urllib.request
+from urllib.parse import urlparse
 import subprocess
 import platform
 import tempfile
@@ -22,7 +23,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import (
     Qt, QUrl, QThread, pyqtSignal, QObject, QSettings, QVariantAnimation,
-    QEasingCurve, QRectF, QPointF, QByteArray, QSize, QTimer,
+    QEasingCurve, QRectF, QPointF, QByteArray, QSize, QTimer, QEvent,
 )
 from PyQt6.QtGui import (
     QPixmap, QDesktopServices, QPainter, QPainterPath, QColor, QBrush, QIcon,
@@ -460,6 +461,105 @@ def _format_eta(seconds):
         return f'{mins}m {secs:02d}s left'
     hrs, mins = divmod(mins, 60)
     return f'{hrs}h {mins:02d}m left'
+
+
+URL_RE = re.compile(r'https?://[^\s<>"\'\)\]]+')
+
+MEDIA_HOST_LABELS = {
+    'youtube.com': ('YouTube', 'youtube'),
+    'youtu.be': ('YouTube', 'youtube'),
+    'tiktok.com': ('TikTok', 'tiktok'),
+    'instagram.com': ('Instagram', 'instagram'),
+    'twitter.com': ('Twitter / X', 'x-twitter'),
+    'x.com': ('Twitter / X', 'x-twitter'),
+    'facebook.com': ('Facebook', 'facebook'),
+    'fb.watch': ('Facebook', 'facebook'),
+    'vimeo.com': ('Vimeo', 'globe'),
+    'reddit.com': ('Reddit', 'globe'),
+    'redd.it': ('Reddit', 'globe'),
+    'twitch.tv': ('Twitch', 'globe'),
+    'soundcloud.com': ('SoundCloud', 'globe'),
+    'dailymotion.com': ('Dailymotion', 'globe'),
+    'dai.ly': ('Dailymotion', 'globe'),
+    'bilibili.com': ('Bilibili', 'globe'),
+    'b23.tv': ('Bilibili', 'globe'),
+    'pinterest.com': ('Pinterest', 'globe'),
+    'pin.it': ('Pinterest', 'globe'),
+    'rumble.com': ('Rumble', 'globe'),
+    'bandcamp.com': ('Bandcamp', 'globe'),
+    'kick.com': ('Kick', 'globe'),
+    'threads.net': ('Threads', 'globe'),
+    'threads.com': ('Threads', 'globe'),
+    'linkedin.com': ('LinkedIn', 'globe'),
+    'loom.com': ('Loom', 'globe'),
+    'streamable.com': ('Streamable', 'globe'),
+    'odysee.com': ('Odysee', 'globe'),
+    'mixcloud.com': ('Mixcloud', 'globe'),
+    'ted.com': ('TED', 'globe'),
+}
+
+
+def _extract_urls_from_text(text):
+    """Extract deduplicated http(s) URLs from arbitrary text."""
+    seen = set()
+    urls = []
+    for match in URL_RE.findall(text or ''):
+        url = match.rstrip('.,;:!?')
+        if url and url not in seen:
+            seen.add(url)
+            urls.append(url)
+    return urls
+
+
+def _extract_urls_from_mime(mime_data):
+    """Extract deduplicated http(s) URLs from a QMimeData drag payload."""
+    seen = set()
+    urls = []
+    if mime_data is None:
+        return urls
+    if mime_data.hasUrls():
+        for qurl in mime_data.urls():
+            if qurl.scheme().lower() in ('http', 'https'):
+                u = qurl.toString().strip()
+                if u and u not in seen:
+                    seen.add(u)
+                    urls.append(u)
+    if not urls and mime_data.hasText():
+        urls = _extract_urls_from_text(mime_data.text())
+    return urls
+
+
+def _detect_media_platform(url):
+    """Return (label, icon_name) for known media hosts, else (None, None)."""
+    try:
+        parsed = urlparse(url or '')
+        if parsed.scheme.lower() not in ('http', 'https'):
+            return None, None
+        host = (parsed.netloc or '').split('@')[-1].split(':')[0].lower()
+    except Exception:
+        return None, None
+    for prefix in ('www.', 'm.', 'mobile.'):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    for domain, info in MEDIA_HOST_LABELS.items():
+        if host == domain or host.endswith(f'.{domain}'):
+            return info
+    return None, None
+
+
+def _is_clipboard_media_url(url):
+    """True if a clipboard URL looks like a supported video/media link."""
+    label, _ = _detect_media_platform(url)
+    if label is not None:
+        return True
+    try:
+        parsed = urlparse(url or '')
+        if parsed.scheme.lower() not in ('http', 'https'):
+            return False
+        path_lower = (parsed.path or '').lower()
+    except Exception:
+        return False
+    return any(seg in path_lower for seg in ('/watch', '/video', '/reel', '/shorts', '/clip'))
 
 
 def build_download_options(download_path, fmt, quality, audio, multi_threading=True, auto_convert=True):
@@ -939,6 +1039,34 @@ def build_stylesheet(t):
             border: 1px solid {t['accent_border']};
             color: {t['text']};
             font-weight: 700;
+        }}
+        QFrame#clipboardChip {{
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            border-radius: 10px;
+        }}
+        QPushButton#chipActionBtn {{
+            background-color: {t['accent1']};
+            border: none;
+            border-radius: 7px;
+            padding: 5px 11px;
+            color: #ffffff;
+            font-size: 11.5px;
+            font-weight: 700;
+        }}
+        QPushButton#chipActionBtn:hover {{
+            background-color: {t['accent2']};
+        }}
+        QPushButton#chipCloseBtn {{
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            padding: 4px;
+            min-width: 24px;
+            max-width: 24px;
+        }}
+        QPushButton#chipCloseBtn:hover {{
+            background-color: {t['hover_bg']};
         }}
         QFrame#statTile {{
             background-color: {t['card']};
@@ -2203,6 +2331,130 @@ class MorePlatformsDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------
+# Arcane full-window drag-and-drop overlay
+# ---------------------------------------------------------------------------
+
+class ArcaneDropOverlay(QWidget):
+    """Translucent full-window drop overlay shown while dragging URLs over WizVid."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._urls = []
+        self._subtitle = 'Drop any video or playlist link to download'
+        self.hide()
+
+    def set_urls(self, urls):
+        self._urls = list(urls or [])
+        n = len(self._urls)
+        if n == 1:
+            u = self._urls[0]
+            label, _ = _detect_media_platform(u)
+            short_u = u if len(u) <= 44 else f'{u[:41]}…'
+            self._subtitle = f'{label}  •  {short_u}' if label else short_u
+        elif n > 1:
+            self._subtitle = f'{n} links detected  •  Will open in Batch Mode'
+        else:
+            self._subtitle = 'Drop any video or playlist link to download'
+        self.update()
+
+    def paintEvent(self, event):
+        w = float(self.width())
+        h = float(self.height())
+        if w <= 60 or h <= 60:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        c_acc = QColor(_resolve_color('accent1'))
+        c_acc2 = QColor(_resolve_color('accent2'))
+        c_panel = QColor(_resolve_color('panel'))
+        c_text = QColor(_resolve_color('text'))
+        c_muted = QColor(_resolve_color('muted'))
+
+        # Dark translucent backdrop
+        painter.fillRect(self.rect(), QColor(8, 11, 22, 212))
+
+        # Dashed glowing outer frame
+        margin = 24.0
+        frame_rect = QRectF(margin, margin, w - margin * 2.0, h - margin * 2.0)
+        dash_pen = QPen(QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 195), 2.0, Qt.PenStyle.DashLine)
+        dash_pen.setDashPattern([8, 6])
+        painter.setPen(dash_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(frame_rect, 20.0, 20.0)
+
+        # Centered arcane glass card
+        cw = min(440.0, w - 80.0)
+        ch = 196.0
+        cx = (w - cw) / 2.0
+        cy = (h - ch) / 2.0
+        card_rect = QRectF(cx, cy, cw, ch)
+
+        # Soft radial aura glow behind card
+        glow_r = max(cw, ch) * 0.72
+        from PyQt6.QtGui import QRadialGradient
+        aura = QRadialGradient(w / 2.0, h / 2.0, glow_r)
+        aura.setColorAt(0.0, QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 92))
+        aura.setColorAt(0.55, QColor(c_acc2.red(), c_acc2.green(), c_acc2.blue(), 28))
+        aura.setColorAt(1.0, QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(aura))
+        painter.drawRect(self.rect())
+
+        # Card body
+        c_panel.setAlpha(242)
+        painter.setBrush(QBrush(c_panel))
+        painter.setPen(QPen(QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 165), 1.5))
+        painter.drawRoundedRect(card_rect, 18.0, 18.0)
+
+        # Circular wand-sparkles badge
+        badge_size = 52.0
+        bx = w / 2.0 - badge_size / 2.0
+        by = cy + 26.0
+        bgrad = QLinearGradient(bx, by, bx + badge_size, by + badge_size)
+        bgrad.setColorAt(0.0, c_acc)
+        bgrad.setColorAt(1.0, c_acc2)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(bgrad))
+        painter.drawEllipse(QRectF(bx, by, badge_size, badge_size))
+        wand_pm = icon_pixmap('wand-sparkles', 26, '#ffffff')
+        painter.drawPixmap(int(w / 2.0 - 13), int(by + 13), wand_pm)
+
+        # Title
+        n = len(self._urls)
+        title_txt = f'Drop {n} Links to Queue' if n > 1 else 'Drop Link to Conjure'
+        font = painter.font()
+        font.setPointSize(15)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(c_text)
+        painter.drawText(QRectF(cx + 20, by + 64, cw - 40, 28),
+                         Qt.AlignmentFlag.AlignCenter, title_txt)
+
+        # Subtitle (platform + elided URL or batch count)
+        font.setPointSize(10)
+        font.setBold(False)
+        painter.setFont(font)
+        painter.setPen(QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 240) if n >= 1 else c_muted)
+        sub_elided = painter.fontMetrics().elidedText(
+            self._subtitle, Qt.TextElideMode.ElideMiddle, int(cw - 48))
+        painter.drawText(QRectF(cx + 24, by + 98, cw - 48, 22),
+                         Qt.AlignmentFlag.AlignCenter, sub_elided)
+
+        # Hint line
+        hint_txt = ('Release to add all links to Batch Mode' if n > 1
+                    else 'Release to paste & parse automatically')
+        font.setPointSize(9)
+        painter.setFont(font)
+        painter.setPen(c_muted)
+        painter.drawText(QRectF(cx + 24, by + 124, cw - 48, 20),
+                         Qt.AlignmentFlag.AlignCenter, hint_txt)
+
+        painter.end()
+
+
+# ---------------------------------------------------------------------------
 # Main window
 # ---------------------------------------------------------------------------
 
@@ -2244,6 +2496,8 @@ class VideoDownloader(QWidget):
         self.ytdlp_update_worker = None
         self._ytdlp_check_running = False
         self._ytdlp_check_manual = False
+        self._clipboard_url = ''
+        self._dismissed_clipboard_url = ''
 
         self.init_ui()
         self.apply_theme(self.theme_name)
@@ -2257,6 +2511,11 @@ class VideoDownloader(QWidget):
             self._start_ytdlp_update_check(manual=False)
         if self.minimize_to_tray:
             self._setup_tray_icon()
+        try:
+            QApplication.clipboard().dataChanged.connect(self._check_clipboard)
+            QTimer.singleShot(300, self._check_clipboard)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # small helpers
@@ -2431,6 +2690,7 @@ class VideoDownloader(QWidget):
         self.setMinimumSize(1080, 680)
         self.setObjectName('root')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAcceptDrops(True)
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -2453,6 +2713,8 @@ class VideoDownloader(QWidget):
         self.stack.addWidget(self.home_page)
         self.stack.addWidget(self.history_page)
         self.stack.addWidget(self.settings_page)
+        self.drop_overlay = ArcaneDropOverlay(self)
+        self.drop_overlay.setGeometry(self.rect())
 
     def build_sidebar(self):
         sidebar = QWidget()
@@ -2649,6 +2911,7 @@ class VideoDownloader(QWidget):
         self.url_input.setFixedHeight(46)
         self.url_input.setTextMargins(36, 0, 10, 0)
         self.url_input.setClearButtonEnabled(True)
+        self.url_input.setAcceptDrops(False)
         self.url_input.returnPressed.connect(self.parse_url)
         url_icon = QLabel(self.url_input)
         url_icon.setProperty('wiz_icon', 'link')
@@ -2684,10 +2947,43 @@ class VideoDownloader(QWidget):
         url_row.addWidget(self.batch_toggle_btn)
         hc.addLayout(url_row)
 
+        self.clipboard_chip = QFrame()
+        self.clipboard_chip.setObjectName('clipboardChip')
+        self.clipboard_chip.setVisible(False)
+        chip_row = QHBoxLayout(self.clipboard_chip)
+        chip_row.setContentsMargins(10, 7, 8, 7)
+        chip_row.setSpacing(8)
+        self.clip_icon = QLabel()
+        self.clip_icon.setFixedSize(16, 16)
+        self.clip_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        chip_row.addWidget(self.clip_icon)
+        self.clip_title = QLabel()
+        self.clip_title.setStyleSheet('font-size: 12px; font-weight: 700;')
+        chip_row.addWidget(self.clip_title)
+        self.clip_url_lbl = QLabel()
+        self.clip_url_lbl.setObjectName('itemMeta')
+        self.clip_url_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.clip_url_lbl.setMinimumWidth(0)
+        chip_row.addWidget(self.clip_url_lbl, 1)
+        self.clip_action_btn = QPushButton('Paste && Parse')
+        self.clip_action_btn.setObjectName('chipActionBtn')
+        self.clip_action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clip_action_btn.clicked.connect(self._apply_clipboard_url)
+        chip_row.addWidget(self.clip_action_btn)
+        self.clip_close_btn = QPushButton()
+        self.clip_close_btn.setObjectName('chipCloseBtn')
+        self.clip_close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clip_close_btn.setToolTip('Dismiss clipboard suggestion')
+        set_btn_icon(self.clip_close_btn, 'x', 13, 'muted')
+        self.clip_close_btn.clicked.connect(self._dismiss_clipboard_chip)
+        chip_row.addWidget(self.clip_close_btn)
+        hc.addWidget(self.clipboard_chip)
+
         self.batch_input = QTextEdit()
         self.batch_input.setPlaceholderText(
             'Paste multiple video or playlist URLs, one per line...')
         self.batch_input.setFixedHeight(92)
+        self.batch_input.setAcceptDrops(False)
         self.batch_input.setVisible(False)
         hc.addWidget(self.batch_input)
 
@@ -2961,6 +3257,8 @@ class VideoDownloader(QWidget):
             self.batch_input.setVisible(True)
             self.batch_input.setFocus()
             self.download_btn.setText('  Queue && Download All')
+            if hasattr(self, 'clip_action_btn'):
+                self.clip_action_btn.setText('Add to Batch')
         else:
             lines = [u.strip() for u in self.batch_input.toPlainText().splitlines() if u.strip()]
             if len(lines) == 1 and not self.url_input.text().strip():
@@ -2972,6 +3270,8 @@ class VideoDownloader(QWidget):
             self.parse_btn.setVisible(True)
             self.url_input.setFocus()
             self.download_btn.setText('  Download Now')
+            if hasattr(self, 'clip_action_btn'):
+                self.clip_action_btn.setText('Paste && Parse')
 
     def _select_home_tab(self, which):
         self.active_tab_btn.setChecked(which == 'active')
@@ -3006,6 +3306,152 @@ class VideoDownloader(QWidget):
                         thread.wait(3000)
                     except RuntimeError:
                         pass
+
+    # ------------------------------------------------------------------
+    # Drag-and-drop URL overlay & smart clipboard chip
+    # ------------------------------------------------------------------
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'drop_overlay') and self.drop_overlay is not None:
+            self.drop_overlay.setGeometry(self.rect())
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            if hasattr(self, 'clipboard_chip'):
+                self._check_clipboard()
+
+    def dragEnterEvent(self, event):
+        urls = _extract_urls_from_mime(event.mimeData())
+        if urls:
+            event.acceptProposedAction()
+            if hasattr(self, 'drop_overlay'):
+                self.drop_overlay.set_urls(urls)
+                self.drop_overlay.setGeometry(self.rect())
+                self.drop_overlay.raise_()
+                self.drop_overlay.show()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        urls = _extract_urls_from_mime(event.mimeData())
+        if urls:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        if hasattr(self, 'drop_overlay'):
+            self.drop_overlay.hide()
+        event.accept()
+
+    def dropEvent(self, event):
+        if hasattr(self, 'drop_overlay'):
+            self.drop_overlay.hide()
+        urls = _extract_urls_from_mime(event.mimeData())
+        if not urls:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self._handle_dropped_urls(urls)
+
+    def _handle_dropped_urls(self, urls):
+        urls = [u.strip() for u in (urls or []) if u and u.strip()]
+        if not urls:
+            return
+        self.switch_page('home')
+        if len(urls) == 1 and not self.batch_toggle_btn.isChecked():
+            url = urls[0]
+            self.url_input.setText(url)
+            self._dismissed_clipboard_url = url
+            self.clipboard_chip.setVisible(False)
+            if self.parse_btn.isEnabled():
+                self.parse_url()
+        else:
+            if len(urls) > 1 and not self.batch_toggle_btn.isChecked():
+                self.batch_toggle_btn.setChecked(True)
+            existing = [u.strip() for u in self.batch_input.toPlainText().splitlines() if u.strip()]
+            seen = set(existing)
+            added = False
+            for u in urls:
+                if u not in seen:
+                    existing.append(u)
+                    seen.add(u)
+                    added = True
+            if added:
+                self.batch_input.setPlainText('\n'.join(existing))
+            if self._clipboard_url in seen:
+                self._dismissed_clipboard_url = self._clipboard_url
+                self.clipboard_chip.setVisible(False)
+
+    def _check_clipboard(self):
+        if not hasattr(self, 'clipboard_chip'):
+            return
+        try:
+            text = QApplication.clipboard().text() or ''
+        except Exception:
+            return
+        urls = _extract_urls_from_text(text)
+        if not urls:
+            self.clipboard_chip.setVisible(False)
+            return
+        url = urls[0]
+        if not _is_clipboard_media_url(url) or url == self._dismissed_clipboard_url:
+            self.clipboard_chip.setVisible(False)
+            return
+        if self.url_input.text().strip() == url:
+            self.clipboard_chip.setVisible(False)
+            return
+        existing_batch = {u.strip() for u in self.batch_input.toPlainText().splitlines() if u.strip()}
+        if url in existing_batch:
+            self.clipboard_chip.setVisible(False)
+            return
+        if self.current_preview and self.current_preview.get('webpage_url') == url:
+            self.clipboard_chip.setVisible(False)
+            return
+
+        self._clipboard_url = url
+        label, icon_name = _detect_media_platform(url)
+        label = label or 'Video'
+        icon_name = icon_name or 'link'
+        self.clip_icon.setProperty('wiz_icon', icon_name)
+        self.clip_icon.setProperty('wiz_icon_size', 15)
+        if icon_name in ('tiktok', 'x-twitter'):
+            self.clip_icon.setProperty('wiz_icon_color', 'text')
+        elif icon_name in ('globe', 'link'):
+            self.clip_icon.setProperty('wiz_icon_color', 'accent1')
+        else:
+            self.clip_icon.setProperty('wiz_icon_color', None)
+        apply_widget_icon(self.clip_icon)
+        self.clip_title.setText(f'{label} link in clipboard')
+        self.clip_url_lbl.setText(url)
+        self.clip_url_lbl.setToolTip(url)
+        self.clip_action_btn.setText(
+            'Add to Batch' if self.batch_toggle_btn.isChecked() else 'Paste && Parse')
+        self.clipboard_chip.setVisible(True)
+
+    def _apply_clipboard_url(self):
+        url = self._clipboard_url
+        if not url:
+            self.clipboard_chip.setVisible(False)
+            return
+        self._dismissed_clipboard_url = url
+        self.clipboard_chip.setVisible(False)
+        if self.batch_toggle_btn.isChecked():
+            existing = [u.strip() for u in self.batch_input.toPlainText().splitlines() if u.strip()]
+            if url not in existing:
+                existing.append(url)
+                self.batch_input.setPlainText('\n'.join(existing))
+        else:
+            self.url_input.setText(url)
+            if self.parse_btn.isEnabled():
+                self.parse_url()
+
+    def _dismiss_clipboard_chip(self):
+        if self._clipboard_url:
+            self._dismissed_clipboard_url = self._clipboard_url
+        self.clipboard_chip.setVisible(False)
 
     # ------------------------------------------------------------------
     # Preview / download actions (Home)
@@ -3507,6 +3953,8 @@ class VideoDownloader(QWidget):
             self.refresh_completed_list()
         if hasattr(self, 'history_layout'):
             self.refresh_history_list()
+        if hasattr(self, 'drop_overlay') and self.drop_overlay.isVisible():
+            self.drop_overlay.update()
         if self.tray_icon is not None:
             self.tray_icon.setIcon(app_icon())
 
