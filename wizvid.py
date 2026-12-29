@@ -8,12 +8,15 @@ import shutil
 import zipfile
 import tarfile
 import urllib.request
-from urllib.parse import urlparse
+import glob
+from urllib.parse import urlparse, quote
 import subprocess
 import platform
 import tempfile
 import threading
 import hashlib
+import struct
+import zlib
 
 from yt_dlp.utils import DownloadCancelled
 
@@ -327,8 +330,137 @@ def _fetch_thumbnail_bytes(url, timeout=8):
         return None
 
 
+def _file_uri(filepath):
+    """Convert a local path to a file:// URI matching GLib/GIO encoding."""
+    return 'file://' + quote(os.path.abspath(filepath), safe="/:@!$&'()*+,;=-._~")
+
+
+def _extract_embedded_cover_bytes(filepath):
+    """Extract embedded cover art bytes from an MP3/MP4/M4A via ffprobe+ffmpeg."""
+    if not filepath or not os.path.isfile(filepath):
+        return None
+    ffprobe_cmd = shutil.which('ffprobe') or 'ffprobe'
+    ffmpeg_cmd = shutil.which('ffmpeg') or 'ffmpeg'
+    chosen_idx = None
+    try:
+        probe = subprocess.run(
+            [ffprobe_cmd, '-v', 'error', '-select_streams', 'v',
+             '-show_entries', 'stream=index,codec_name:stream_disposition=attached_pic',
+             '-of', 'csv=p=0', filepath],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+        if probe.returncode == 0 and probe.stdout.strip():
+            streams = []
+            for line in probe.stdout.strip().splitlines():
+                parts = [p.strip() for p in line.split(',')]
+                if len(parts) >= 3:
+                    streams.append((parts[0], parts[1].lower(), parts[2] == '1'))
+            # 1) Prefer explicit attached_pic stream
+            for idx, _codec, is_pic in streams:
+                if is_pic:
+                    chosen_idx = idx
+                    break
+            # 2) Otherwise prefer an embedded still image stream (mjpeg/png)
+            if chosen_idx is None:
+                for idx, codec, _is_pic in streams:
+                    if codec in ('mjpeg', 'png', 'webp'):
+                        chosen_idx = idx
+                        break
+    except Exception:
+        pass
+    if chosen_idx is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [ffmpeg_cmd, '-v', 'error', '-i', filepath,
+             '-map', f'0:{chosen_idx}', '-frames:v', '1',
+             '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout
+    except Exception:
+        pass
+    return None
+
+
+def _png_inject_text_chunks(png_bytes, kv_pairs):
+    """Inject uncompressed PNG tEXt chunks right after IHDR (Qt uses zTXt for long
+    strings, which GLib/GNOME Files ignores when validating Thumb::URI)."""
+    sig = b'\x89PNG\r\n\x1a\n'
+    if not png_bytes.startswith(sig):
+        return png_bytes
+    ihdr_len = struct.unpack('>I', png_bytes[8:12])[0]
+    insert_at = 8 + 4 + 4 + ihdr_len + 4
+    chunks = []
+    for key, val in kv_pairs:
+        payload = key.encode('latin-1') + b'\x00' + str(val).encode('latin-1', errors='replace')
+        crc = zlib.crc32(b'tEXt' + payload) & 0xffffffff
+        chunks.append(struct.pack('>I4s', len(payload), b'tEXt') + payload + struct.pack('>I', crc))
+    return png_bytes[:insert_at] + b''.join(chunks) + png_bytes[insert_at:]
+
+
+def _write_freedesktop_thumbnail(filepath, thumb_bytes=None):
+    """Write standard Freedesktop thumbnails (~/.cache/thumbnails/) so Linux
+    file managers (GNOME Files/Nautilus, Dolphin, Thunar, Nemo) immediately
+    display the real cover thumbnail for both MP3 and MP4 files."""
+    if not sys.platform.startswith('linux'):
+        return False
+    if not filepath or not os.path.isfile(filepath):
+        return False
+    try:
+        st = os.stat(filepath)
+        uri = _file_uri(filepath)
+        md5_hex = hashlib.md5(uri.encode('utf-8')).hexdigest()
+        cache_root = os.path.join(os.path.expanduser('~'), '.cache', 'thumbnails')
+
+        # Clear any stale GNOME failure cache (caused by thumbnailing mid-download)
+        for fail_file in glob.glob(os.path.join(cache_root, 'fail', '*', f'{md5_hex}.png')):
+            try:
+                os.remove(fail_file)
+            except OSError:
+                pass
+
+        img = QImage.fromData(thumb_bytes) if thumb_bytes else QImage()
+        if img.isNull():
+            extracted = _extract_embedded_cover_bytes(filepath)
+            if extracted:
+                img = QImage.fromData(extracted)
+        if img.isNull():
+            return False
+
+        meta = [
+            ('Thumb::URI', uri),
+            ('Thumb::MTime', str(int(st.st_mtime))),
+            ('Thumb::Size', str(st.st_size)),
+        ]
+        wrote_any = False
+        for bucket, max_dim in (('large', 256), ('x-large', 512)):
+            bucket_dir = os.path.join(cache_root, bucket)
+            os.makedirs(bucket_dir, exist_ok=True)
+            scaled = img.scaled(
+                max_dim, max_dim,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            dst = os.path.join(bucket_dir, f'{md5_hex}.png')
+            tmp = f'{dst}.{os.getpid()}.tmp.png'
+            if scaled.save(tmp, 'PNG'):
+                with open(tmp, 'rb') as rf:
+                    raw = rf.read()
+                patched = _png_inject_text_chunks(raw, meta)
+                with open(tmp, 'wb') as wf:
+                    wf.write(patched)
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
+                os.replace(tmp, dst)
+                wrote_any = True
+        return wrote_any
+    except Exception:
+        return False
+
+
 def _save_playlist_folder_cover(data, playlist_dir):
-    """Save folder.jpg inside a playlist folder (thread-safe via QImage)."""
+    """Save folder.jpg inside a playlist folder and set GNOME custom-icon."""
     if not data or not playlist_dir:
         return ''
     try:
@@ -338,6 +470,14 @@ def _save_playlist_folder_cover(data, playlist_dir):
         os.makedirs(playlist_dir, exist_ok=True)
         out = os.path.join(playlist_dir, 'folder.jpg')
         if img.save(out, 'JPG', 90):
+            if sys.platform.startswith('linux') and shutil.which('gio'):
+                try:
+                    subprocess.run(
+                        ['gio', 'set', playlist_dir, 'metadata::custom-icon', _file_uri(out)],
+                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=5)
+                except Exception:
+                    pass
             return out
     except Exception:
         pass
@@ -401,9 +541,16 @@ class DownloadWorker(QObject):
         self.is_playlist = False
         self._playlist_title = ''
         self._last_vid_id = None
+        self._last_thumb_bytes = None
+        self._thumb_lock = threading.Lock()
         self._is_paused = False
         self._is_cancelled = False
         self.ydl_instance = None
+
+    def _store_thumb_bytes(self, data):
+        if data:
+            with self._thumb_lock:
+                self._last_thumb_bytes = data
 
     def _emit_thumb_async(self, url):
         if not url:
@@ -411,6 +558,7 @@ class DownloadWorker(QObject):
         def _worker():
             data = _fetch_thumbnail_bytes(url)
             if data and not self._is_cancelled:
+                self._store_thumb_bytes(data)
                 try:
                     self.thumbnail_signal.emit(data)
                 except RuntimeError:
@@ -421,6 +569,7 @@ class DownloadWorker(QObject):
         try:
             self.options['progress_hooks'] = [self.progress_hook]
             self.options['postprocessor_hooks'] = [self.postprocessor_hook]
+            self.options['post_hooks'] = [self.post_hook]
             temp_options = self.options.copy()
             temp_options['quiet'] = True
             temp_options['extract_flat'] = True
@@ -447,6 +596,7 @@ class DownloadWorker(QObject):
                         if thumb_url:
                             data = _fetch_thumbnail_bytes(thumb_url)
                             if data:
+                                self._store_thumb_bytes(data)
                                 self.thumbnail_signal.emit(data)
                                 if self.options.get('writethumbnail'):
                                     _save_playlist_folder_cover(data, playlist_dir)
@@ -458,6 +608,7 @@ class DownloadWorker(QObject):
                     if thumb_url:
                         data = _fetch_thumbnail_bytes(thumb_url)
                         if data:
+                            self._store_thumb_bytes(data)
                             self.thumbnail_signal.emit(data)
             self._raise_if_cancelled()
             self.ydl_instance = yt_dlp.YoutubeDL(self.options)
@@ -519,6 +670,17 @@ class DownloadWorker(QObject):
             self.phase_signal.emit(phase)
         elif d.get('status') == 'finished':
             self.phase_signal.emit('Downloading')
+
+    def post_hook(self, filepath):
+        """Runs after EmbedThumbnail finishes on each file (single or playlist)."""
+        if not self.options.get('writethumbnail') or not filepath:
+            return
+        embedded = _extract_embedded_cover_bytes(filepath)
+        data = embedded
+        if not data:
+            with self._thumb_lock:
+                data = self._last_thumb_bytes
+        _write_freedesktop_thumbnail(filepath, data)
 
     def pause(self):
         if self._is_paused or self._is_cancelled:
