@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Main dark fantasy badge background -->
+    <linearGradient id="bgGrad" x1="20" y1="20" x2="492" y2="492" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#261457"/>
+      <stop offset="48%" stop-color="#120d2f"/>
+      <stop offset="100%" stop-color="#080c1e"/>
+    </linearGradient>
+
+    <!-- Soft arcane radial aura behind central emblem -->
+    <radialGradient id="auraCenter" cx="268" cy="216" r="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.52"/>
+      <stop offset="48%" stop-color="#6366f1" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#080c1e" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Secondary upper-right magenta/cyan glow -->
+    <radialGradient id="auraCorner" cx="410" cy="116" r="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e879f9" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#080c1e" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Wand tip glow -->
+    <radialGradient id="wandGlow" cx="154" cy="340" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.88"/>
+      <stop offset="38%" stop-color="#c084fc" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle download bar glow (elliptical falloff so edges fade completely to 0) -->
+    <radialGradient id="barGlow" cx="268" cy="408" r="100" gradientUnits="userSpaceOnUse"
+                    gradientTransform="translate(268 408) scale(1 0.34) translate(-268 -408)">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.30"/>
+      <stop offset="55%" stop-color="#8b5cf6" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#080c1e" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Outer badge border gradient -->
+    <linearGradient id="borderGrad" x1="20" y1="20" x2="492" y2="492" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c084fc"/>
+      <stop offset="50%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+
+    <!-- Arcane portal ring stroke -->
+    <linearGradient id="ringGrad" x1="150" y1="96" x2="386" y2="332" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e879f9"/>
+      <stop offset="50%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+
+    <!-- Play triangle fill -->
+    <linearGradient id="playGrad" x1="220" y1="138" x2="346" y2="282" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="58%" stop-color="#ede9fe"/>
+      <stop offset="100%" stop-color="#c4b5fd"/>
+    </linearGradient>
+
+    <!-- Download chevron + bar gradient -->
+    <linearGradient id="dlGrad" x1="190" y1="350" x2="346" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="52%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+
+    <!-- Wand shaft gradient -->
+    <linearGradient id="wandShaft" x1="84" y1="410" x2="146" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4c1d95"/>
+      <stop offset="60%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+
+    <!-- Wand glowing tip gradient -->
+    <linearGradient id="wandTip" x1="134" y1="360" x2="160" y2="334" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <!-- Inner glass top sheen -->
+    <linearGradient id="sheenGrad" x1="256" y1="24" x2="256" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base rounded squircle badge (no clipPath needed for QtSvg compatibility) -->
+  <rect x="20" y="20" width="472" height="472" rx="112" ry="112" fill="url(#bgGrad)"/>
+
+  <!-- Arcane radial glows masked by exact same squircle shape -->
+  <rect x="20" y="20" width="472" height="472" rx="112" ry="112" fill="url(#auraCenter)"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" ry="112" fill="url(#auraCorner)"/>
+
+  <!-- Subtle top glass sheen following the exact rx=112 top corners -->
+  <path d="M 132 24 H 380 A 108 108 0 0 1 488 132 V 218 C 368 182 144 182 24 228 V 132 A 108 108 0 0 1 132 24 Z"
+        fill="url(#sheenGrad)"/>
+
+  <!-- Subtle inner glass rim -->
+  <rect x="30" y="30" width="452" height="452" rx="102" ry="102"
+        fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="2"/>
+
+  <!-- Faint outer orbital arc -->
+  <circle cx="268" cy="212" r="142" fill="none" stroke="#a78bfa" stroke-opacity="0.15"
+          stroke-width="2" stroke-dasharray="14 14"/>
+
+  <!-- Arcane portal halo -->
+  <circle cx="268" cy="212" r="118" fill="#0b0f26" fill-opacity="0.58"
+          stroke="url(#ringGrad)" stroke-width="6.5"/>
+  <circle cx="268" cy="212" r="100" fill="none"
+          stroke="#c4b5fd" stroke-opacity="0.18" stroke-width="2"/>
+
+  <!-- Soft drop shadow behind play triangle -->
+  <path d="M 226 164 Q 226 140 247 152 L 340 206 Q 360 218 340 230 L 247 284 Q 226 296 226 272 Z"
+        fill="#070516" fill-opacity="0.48"/>
+
+  <!-- Central Play Triangle (optically centered in halo) -->
+  <path d="M 222 158 Q 222 134 243 146 L 336 200 Q 356 212 336 224 L 243 278 Q 222 290 222 266 Z"
+        fill="url(#playGrad)"/>
+
+  <!-- Soft glow behind download bar -->
+  <ellipse cx="268" cy="408" rx="102" ry="26" fill="url(#barGlow)"/>
+
+  <!-- Download chevron -->
+  <path d="M 230 348 L 268 380 L 306 348" fill="none"
+        stroke="url(#dlGrad)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Download bar (filled rounded rect so gradient always renders cleanly in QtSvg) -->
+  <rect x="190" y="398" width="156" height="20" rx="10" ry="10" fill="url(#dlGrad)"/>
+
+  <!-- Wand tip glow -->
+  <circle cx="154" cy="340" r="44" fill="url(#wandGlow)"/>
+
+  <!-- Magic wand (lower-left, clear breathing room from halo & download bar) -->
+  <g stroke-linecap="round">
+    <!-- Subtle dark outline for separation -->
+    <line x1="86" y1="408" x2="154" y2="340" stroke="#080c1e" stroke-width="28"/>
+    <!-- Violet-indigo wand shaft -->
+    <line x1="86" y1="408" x2="138" y2="356" stroke="url(#wandShaft)" stroke-width="20"/>
+    <!-- Bright white-gold glowing tip -->
+    <line x1="136" y1="358" x2="154" y2="340" stroke="url(#wandTip)" stroke-width="20"/>
+  </g>
+
+  <!-- Sparkle burst at wand tip -->
+  <path d="M 164 306 L 169 319 L 182 324 L 169 329 L 164 342 L 159 329 L 146 324 L 159 319 Z"
+        fill="#fef08a"/>
+
+  <!-- Upper-right 4-point diamond sparkles -->
+  <!-- Large star -->
+  <path d="M 390 86 L 399 110 L 423 119 L 399 128 L 390 152 L 381 128 L 357 119 L 381 110 Z"
+        fill="#ffffff"/>
+  <!-- Medium star -->
+  <path d="M 426 158 L 432 174 L 448 180 L 432 186 L 426 202 L 420 186 L 404 180 L 420 174 Z"
+        fill="#e879f9"/>
+  <!-- Small star -->
+  <path d="M 334 68 L 339 80 L 351 85 L 339 90 L 334 102 L 329 90 L 317 85 L 329 80 Z"
+        fill="#fde047"/>
+
+  <!-- Upper-left accent sparkle -->
+  <path d="M 116 128 L 122 142 L 136 148 L 122 154 L 116 168 L 110 154 L 96 148 L 110 142 Z"
+        fill="#7dd3fc"/>
+
+  <!-- Crisp outer gradient border -->
+  <rect x="20" y="20" width="472" height="472" rx="112" ry="112"
+        fill="none" stroke="url(#borderGrad)" stroke-width="8"/>
+</svg>

@@ -1119,6 +1119,7 @@ def build_stylesheet(t):
 # ---------------------------------------------------------------------------
 
 ICONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'icons')
+APP_ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'wizvid.svg')
 _icon_cache = {}
 CURRENT_THEME = THEMES['Fantasy Purple']
 
@@ -1215,10 +1216,28 @@ def icon_text(name, text, size=16, color='text', object_name=None):
 
 
 def logo_pixmap(size=24):
-    """App logo: accent-gradient rounded badge with a white wand glyph."""
+    """App logo rendered from assets/wizvid.svg (falls back to gradient badge)."""
+    if os.path.isfile(APP_ICON_PATH):
+        key = ('__logo__', size)
+        if key in _icon_cache:
+            return _icon_cache[key]
+        try:
+            renderer = QSvgRenderer(APP_ICON_PATH)
+            if renderer.isValid():
+                pixmap = QPixmap(size, size)
+                pixmap.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(pixmap)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                renderer.render(painter, QRectF(0, 0, size, size))
+                painter.end()
+                _icon_cache[key] = pixmap
+                return pixmap
+        except Exception:
+            pass
     c1 = _resolve_color('accent1')
     c2 = _resolve_color('accent2')
-    key = ('__logo__', size, c1, c2)
+    key = ('__logo_fallback__', size, c1, c2)
     if key in _icon_cache:
         return _icon_cache[key]
     pixmap = QPixmap(size, size)
@@ -1238,6 +1257,14 @@ def logo_pixmap(size=24):
     painter.end()
     _icon_cache[key] = pixmap
     return pixmap
+
+
+def app_icon():
+    """Multi-size QIcon for window, taskbar, and system tray."""
+    icon = QIcon()
+    for s in (24, 32, 48, 64, 128, 256):
+        icon.addPixmap(logo_pixmap(s))
+    return icon
 
 
 def _round_pixmap(pixmap, w, h, radius=10):
@@ -2058,6 +2085,7 @@ class VideoDownloader(QWidget):
 
     def init_ui(self):
         self.setWindowTitle('WizVid \u2014 Fantasy Downloader')
+        self.setWindowIcon(app_icon())
         self.setGeometry(200, 60, 1320, 840)
         self.setMinimumSize(1080, 680)
         self.setObjectName('root')
@@ -2098,8 +2126,8 @@ class VideoDownloader(QWidget):
         logo_row = QHBoxLayout()
         logo_row.setSpacing(10)
         logo_icon = QLabel()
-        logo_icon.setProperty('wiz_logo', 30)
-        logo_icon.setPixmap(logo_pixmap(30))
+        logo_icon.setProperty('wiz_logo', 34)
+        logo_icon.setPixmap(logo_pixmap(34))
         logo_row.addWidget(logo_icon)
         logo_text = QVBoxLayout()
         logo_text.setSpacing(0)
@@ -3133,7 +3161,7 @@ class VideoDownloader(QWidget):
         if hasattr(self, 'history_layout'):
             self.refresh_history_list()
         if self.tray_icon is not None:
-            self.tray_icon.setIcon(QIcon(logo_pixmap(64)))
+            self.tray_icon.setIcon(app_icon())
 
     def select_folder(self):
         folder = QFileDialog.getExistingDirectory(self, 'Select Download Folder', self.download_path)
@@ -3227,8 +3255,7 @@ class VideoDownloader(QWidget):
     def _setup_tray_icon(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
-        icon_pixmap = logo_pixmap(64)
-        self.tray_icon = QSystemTrayIcon(QIcon(icon_pixmap), self)
+        self.tray_icon = QSystemTrayIcon(app_icon(), self)
         menu = QMenu()
         show_action = menu.addAction('Show WizVid')
         show_action.triggered.connect(self.showNormal)
@@ -3260,6 +3287,9 @@ class VideoDownloader(QWidget):
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
+    app.setApplicationName('WizVid')
+    app.setDesktopFileName('wizvid')
+    app.setWindowIcon(app_icon())
     window = VideoDownloader()
     window.show()
     sys.exit(app.exec())
