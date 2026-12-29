@@ -1117,10 +1117,10 @@ THEMES = {
 }
 
 THEME_BANNERS = {
-    'Fantasy Purple': ('assets/wizvid_banner1.png', 'Arcane Citadel'),
-    'Midnight Blue': ('assets/banners/midnight_blue.jpg', 'Sapphire Fjord'),
-    'Dark Forest': ('assets/banners/dark_forest.jpg', 'Emerald Sanctuary'),
-    'Crimson Dusk': ('assets/banners/crimson_dusk.jpg', 'Crimson Spire'),
+    'Fantasy Purple': ('assets/banners/fantasy_purple.png', 'Arcane Citadel'),
+    'Midnight Blue': ('assets/banners/midnight_blue.png', 'Sapphire Fjord'),
+    'Dark Forest': ('assets/banners/dark_forest.png', 'Emerald Sanctuary'),
+    'Crimson Dusk': ('assets/banners/crimson_dusk.png', 'Crimson Spire'),
 }
 
 
