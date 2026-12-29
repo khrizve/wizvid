@@ -18,12 +18,16 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QTextEdit,
     QPushButton, QFileDialog, QProgressBar, QComboBox, QLineEdit, QFrame, QScrollArea,
     QStackedWidget, QSpinBox, QMessageBox, QSystemTrayIcon, QMenu, QAbstractButton,
+    QToolButton, QDialog, QListWidget, QListWidgetItem, QSizePolicy,
 )
 from PyQt6.QtCore import (
     Qt, QUrl, QThread, pyqtSignal, QObject, QSettings, QVariantAnimation,
-    QEasingCurve, QRectF, QByteArray, QSize,
+    QEasingCurve, QRectF, QPointF, QByteArray, QSize, QTimer,
 )
-from PyQt6.QtGui import QPixmap, QDesktopServices, QPainter, QPainterPath, QColor, QBrush, QIcon
+from PyQt6.QtGui import (
+    QPixmap, QDesktopServices, QPainter, QPainterPath, QColor, QBrush, QIcon,
+    QPen, QLinearGradient,
+)
 from PyQt6.QtSvg import QSvgRenderer
 
 
@@ -588,29 +592,40 @@ class DownloadTask(QObject):
 
 THEMES = {
     'Fantasy Purple': dict(
-        bg1='#0a0e1c', bg2='#141b30', sidebar='#0d1224', panel='#141c33', card='#1a2340',
-        input_bg='#121933', border='#2a3358', accent1='#8b5cf6', accent2='#4f8cff',
-        text='#e9edff', muted='#8a93b8', danger='#ef4a67',
+        bg1='#080b16', bg2='#101528', sidebar='#0b0f1d', panel='#11172b', card='#161e36',
+        input_bg='#0c1122', border='rgba(255, 255, 255, 0.08)',
+        border_strong='rgba(255, 255, 255, 0.16)', accent1='#8b5cf6', accent2='#6366f1',
+        accent_soft='rgba(139, 92, 246, 0.16)', accent_border='rgba(139, 92, 246, 0.45)',
+        text='#eef1ff', muted='#8b95b8', danger='#f43f5e',
+        danger_soft='rgba(244, 63, 94, 0.12)', off_track='#262f4d',
+        hover_bg='rgba(255, 255, 255, 0.05)',
     ),
     'Midnight Blue': dict(
-        bg1='#050b16', bg2='#0d1b2e', sidebar='#081121', panel='#0f1b30', card='#132339',
-        input_bg='#0d1728', border='#22334d', accent1='#3b82f6', accent2='#22d3ee',
-        text='#e6f1ff', muted='#7f93b3', danger='#f43f5e',
+        bg1='#050a14', bg2='#0b1628', sidebar='#070d1a', panel='#0d1729', card='#122038',
+        input_bg='#091120', border='rgba(255, 255, 255, 0.08)',
+        border_strong='rgba(255, 255, 255, 0.16)', accent1='#3b82f6', accent2='#06b6d4',
+        accent_soft='rgba(59, 130, 246, 0.16)', accent_border='rgba(59, 130, 246, 0.45)',
+        text='#eaf2ff', muted='#7e93b4', danger='#f43f5e',
+        danger_soft='rgba(244, 63, 94, 0.12)', off_track='#1e2f4a',
+        hover_bg='rgba(255, 255, 255, 0.05)',
     ),
     'Dark Forest': dict(
-        bg1='#0a140f', bg2='#12241a', sidebar='#0c1a13', panel='#122419', card='#173123',
-        input_bg='#0f1e15', border='#264234', accent1='#22c55e', accent2='#14b8a6',
-        text='#e7f5ec', muted='#82a294', danger='#f87171',
+        bg1='#07100c', bg2='#0e1d15', sidebar='#09140e', panel='#0f1e16', card='#14281e',
+        input_bg='#0b1711', border='rgba(255, 255, 255, 0.08)',
+        border_strong='rgba(255, 255, 255, 0.16)', accent1='#22c55e', accent2='#14b8a6',
+        accent_soft='rgba(34, 197, 94, 0.16)', accent_border='rgba(34, 197, 94, 0.45)',
+        text='#e9f7ee', muted='#80a292', danger='#f87171',
+        danger_soft='rgba(248, 113, 113, 0.12)', off_track='#213b2e',
+        hover_bg='rgba(255, 255, 255, 0.05)',
     ),
     'Crimson Dusk': dict(
-        bg1='#160a10', bg2='#26121b', sidebar='#1a0c13', panel='#241220', card='#301826',
-        input_bg='#1c0e17', border='#4a2436', accent1='#ef4444', accent2='#f97316',
-        text='#ffeef1', muted='#c08a97', danger='#fca5a5',
-    ),
-    'Parchment Light': dict(
-        bg1='#f6f1e7', bg2='#efe6d3', sidebar='#f1e9d8', panel='#fffaf0', card='#fbf3e2',
-        input_bg='#fffdf7', border='#d8c9a3', accent1='#a855f7', accent2='#f59e0b',
-        text='#3a2e22', muted='#8a7a5c', danger='#dc2626',
+        bg1='#12080d', bg2='#200e17', sidebar='#160a10', panel='#1e0f18', card='#291521',
+        input_bg='#170b12', border='rgba(255, 255, 255, 0.08)',
+        border_strong='rgba(255, 255, 255, 0.16)', accent1='#f43f5e', accent2='#f97316',
+        accent_soft='rgba(244, 63, 94, 0.16)', accent_border='rgba(244, 63, 94, 0.45)',
+        text='#ffeff3', muted='#be8b98', danger='#fb7185',
+        danger_soft='rgba(251, 113, 133, 0.12)', off_track='#402130',
+        hover_bg='rgba(255, 255, 255, 0.05)',
     ),
 }
 
@@ -620,7 +635,7 @@ def build_stylesheet(t):
         QWidget {{
             background: transparent;
             color: {t['text']};
-            font-family: 'Segoe UI', 'Ubuntu', sans-serif;
+            font-family: 'Cantarell', 'Roboto', 'Inter', 'Segoe UI', 'Ubuntu', sans-serif;
             font-size: 13px;
         }}
         QWidget#root {{
@@ -633,29 +648,71 @@ def build_stylesheet(t):
             background-color: {t['sidebar']};
             border-right: 1px solid {t['border']};
         }}
-        QLabel#logoTitle {{ font-size: 20px; font-weight: 700; color: {t['text']}; }}
-        QLabel#logoSubtitle {{ font-size: 10px; color: {t['muted']}; }}
+        QLabel#logoTitle {{
+            font-size: 19px;
+            font-weight: 800;
+            color: {t['text']};
+        }}
+        QLabel#logoSubtitle {{
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 1.4px;
+            color: {t['muted']};
+        }}
+        QLabel#versionPill {{
+            background-color: {t['hover_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 8px;
+            padding: 2px 10px;
+            color: {t['muted']};
+            font-size: 11px;
+            font-weight: 600;
+        }}
+        QFrame#divider {{
+            background-color: {t['border']};
+            max-height: 1px;
+            min-height: 1px;
+            border: none;
+        }}
         QPushButton#navButton {{
             text-align: left;
-            padding: 10px 14px;
+            padding: 9px 14px;
             border-radius: 10px;
-            border: none;
+            border: 1px solid transparent;
             background: transparent;
             color: {t['muted']};
             font-weight: 600;
-            font-size: 14px;
+            font-size: 13px;
         }}
-        QPushButton#navButton:hover {{ background-color: {t['card']}; color: {t['text']}; }}
+        QPushButton#navButton:hover {{
+            background-color: {t['hover_bg']};
+            color: {t['text']};
+        }}
         QPushButton#navButton:checked {{
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {t['accent1']}, stop:1 {t['accent2']});
-            color: #ffffff;
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            color: {t['text']};
+            font-weight: 700;
         }}
         QFrame#banner {{
-            border-radius: 18px;
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {t['accent1']}, stop:1 {t['bg2']});
-            border: 1px solid {t['border']};
+            border-radius: 16px;
+            background-color: {t['panel']};
+            border: none;
         }}
-        QLabel#pageTitle {{ font-size: 24px; font-weight: 700; color: {t['text']}; }}
+        QLabel#bannerPill {{
+            background-color: rgba(8, 11, 22, 0.68);
+            color: rgba(255, 255, 255, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 10px;
+            padding: 4px 10px;
+            font-size: 11px;
+            font-weight: 600;
+        }}
+        QLabel#pageTitle {{
+            font-size: 24px;
+            font-weight: 800;
+            color: {t['text']};
+        }}
         QLineEdit, QTextEdit {{
             background-color: {t['input_bg']};
             border: 1px solid {t['border']};
@@ -663,27 +720,55 @@ def build_stylesheet(t):
             padding: 8px 12px;
             color: {t['text']};
         }}
-        QLineEdit:focus, QTextEdit:focus {{ border: 1px solid {t['accent1']}; }}
+        QLineEdit:hover, QTextEdit:hover {{
+            border: 1px solid {t['border_strong']};
+        }}
+        QLineEdit:focus, QTextEdit:focus {{
+            border: 1px solid {t['accent1']};
+        }}
+        QLineEdit#urlInput {{
+            border-radius: 12px;
+            font-size: 13.5px;
+        }}
         QComboBox {{
             background-color: {t['input_bg']};
             border: 1px solid {t['border']};
             border-radius: 10px;
-            padding: 8px 10px;
+            padding: 7px 32px 7px 12px;
             color: {t['text']};
-            min-width: 130px;
+            min-height: 22px;
+            min-width: 120px;
+            font-weight: 500;
+        }}
+        QComboBox:hover {{
+            border: 1px solid {t['border_strong']};
+        }}
+        QComboBox:on, QComboBox:focus {{
+            border: 1px solid {t['accent1']};
+        }}
+        QComboBox::drop-down {{
+            border: none;
+            width: 28px;
+            background: transparent;
+        }}
+        QComboBox::down-arrow {{
+            image: none;
+            width: 0px;
+            height: 0px;
         }}
         QComboBox QAbstractItemView {{
             background-color: {t['panel']};
-            border: 1px solid {t['border']};
+            border: 1px solid {t['border_strong']};
+            border-radius: 10px;
+            padding: 4px;
             color: {t['text']};
-            selection-background-color: {t['accent1']};
+            selection-background-color: {t['accent_soft']};
+            selection-color: {t['text']};
+            outline: none;
         }}
-        QSpinBox {{
-            background-color: {t['input_bg']};
-            border: 1px solid {t['border']};
-            border-radius: 8px;
-            padding: 4px 8px;
-            color: {t['text']};
+        QComboBox QAbstractItemView::item {{
+            padding: 6px 10px;
+            border-radius: 6px;
         }}
         QPushButton {{
             background-color: {t['card']};
@@ -693,57 +778,317 @@ def build_stylesheet(t):
             color: {t['text']};
             font-weight: 600;
         }}
-        QPushButton:hover {{ border: 1px solid {t['accent1']}; }}
-        QPushButton:checkable:checked {{
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {t['accent1']}, stop:1 {t['accent2']});
-            color: #ffffff;
-            border: none;
+        QPushButton:hover {{
+            border: 1px solid {t['border_strong']};
+            background-color: {t['hover_bg']};
         }}
         QPushButton#primaryBtn {{
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {t['accent1']}, stop:1 {t['accent2']});
-            border: none;
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t['accent1']}, stop:1 {t['accent2']});
+            border: 1px solid rgba(255, 255, 255, 0.14);
             color: #ffffff;
-            font-size: 15px;
-            padding: 12px;
+            font-size: 14px;
+            font-weight: 700;
+            padding: 11px 18px;
             border-radius: 12px;
         }}
-        QPushButton#iconBtn {{
+        QPushButton#primaryBtn:hover {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t['accent2']}, stop:1 {t['accent1']});
+            border: 1px solid rgba(255, 255, 255, 0.28);
+        }}
+        QPushButton#primaryBtn:disabled {{
+            opacity: 0.6;
+        }}
+        QPushButton#secondaryAccentBtn {{
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            color: {t['text']};
+            font-size: 13px;
+            font-weight: 700;
+            padding: 10px 16px;
+            border-radius: 12px;
+        }}
+        QPushButton#secondaryAccentBtn:hover {{
+            background-color: {t['accent1']};
+            border: 1px solid {t['accent1']};
+            color: #ffffff;
+        }}
+        QPushButton#batchBtn {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 12px;
+            padding: 10px 14px;
+            color: {t['muted']};
+            font-size: 12.5px;
+            font-weight: 600;
+        }}
+        QPushButton#batchBtn:hover {{
+            border: 1px solid {t['border_strong']};
+            color: {t['text']};
+            background-color: {t['hover_bg']};
+        }}
+        QPushButton#batchBtn:checked {{
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            color: {t['text']};
+            font-weight: 700;
+        }}
+        QFrame#statTile {{
             background-color: {t['card']};
+            border: 1px solid {t['border']};
+            border-radius: 12px;
+        }}
+        QLabel#statValue {{
+            font-size: 20px;
+            font-weight: 800;
+            color: {t['text']};
+        }}
+        QLabel#statValueAccent {{
+            font-size: 20px;
+            font-weight: 800;
+            color: {t['accent1']};
+        }}
+        QLabel#statValueSuccess {{
+            font-size: 20px;
+            font-weight: 800;
+            color: #22c55e;
+        }}
+        QPushButton#subtleLinkBtn {{
+            background: transparent;
+            border: 1px solid {t['border']};
+            border-radius: 9px;
+            padding: 7px 12px;
+            color: {t['muted']};
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QPushButton#subtleLinkBtn:hover {{
+            border: 1px solid {t['border_strong']};
+            color: {t['text']};
+            background-color: {t['hover_bg']};
+        }}
+        QPushButton#folderPill {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+            padding: 7px 12px;
+            color: {t['text']};
+            font-size: 12.5px;
+            font-weight: 500;
+            text-align: left;
+        }}
+        QPushButton#folderPill:hover {{
+            border: 1px solid {t['border_strong']};
+        }}
+        QFrame#segmentTrack {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+        }}
+        QPushButton#segmentBtn {{
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 7px;
+            padding: 5px 12px;
+            color: {t['muted']};
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QPushButton#segmentBtn:hover {{
+            color: {t['text']};
+            background: transparent;
+            border: 1px solid transparent;
+        }}
+        QPushButton#segmentBtn:checked {{
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            color: {t['text']};
+            font-weight: 700;
+        }}
+        QPushButton#themeBtn {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+            padding: 9px 14px;
+            color: {t['muted']};
+            font-weight: 600;
+        }}
+        QPushButton#themeBtn:hover {{
+            border: 1px solid {t['border_strong']};
+            color: {t['text']};
+            background-color: {t['hover_bg']};
+        }}
+        QPushButton#themeBtn:checked {{
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent1']};
+            color: {t['text']};
+            font-weight: 700;
+        }}
+        QFrame#stepper {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+        }}
+        QPushButton#stepperBtn {{
+            background: transparent;
+            border: none;
+            border-radius: 7px;
+            color: {t['text']};
+            font-size: 15px;
+            font-weight: 700;
+            min-width: 28px;
+            max-width: 28px;
+            min-height: 28px;
+            max-height: 28px;
+            padding: 0px;
+        }}
+        QPushButton#stepperBtn:hover {{
+            background-color: {t['hover_bg']};
+            color: {t['accent1']};
+            border: none;
+        }}
+        QPushButton#stepperBtn:disabled {{
+            color: {t['border_strong']};
+        }}
+        QLabel#stepperValue {{
+            font-size: 13px;
+            font-weight: 700;
+            color: {t['text']};
+            min-width: 24px;
+        }}
+        QPushButton#iconBtn {{
+            background-color: {t['hover_bg']};
+            border: 1px solid {t['border']};
             border-radius: 8px;
             padding: 6px;
-            min-width: 26px;
+            min-width: 28px;
             max-width: 34px;
+        }}
+        QPushButton#iconBtn:hover {{
+            border: 1px solid {t['border_strong']};
         }}
         QPushButton#dangerBtn {{
             color: {t['danger']};
+            border: 1px solid transparent;
+            background-color: {t['danger_soft']};
+            border-radius: 9px;
+            padding: 6px 12px;
+            font-weight: 600;
+        }}
+        QPushButton#dangerBtn:hover {{
             border: 1px solid {t['danger']};
-            background: transparent;
+            background-color: {t['danger_soft']};
         }}
         QPushButton#tabBtn {{
             background: transparent;
             border: none;
             border-bottom: 2px solid transparent;
-            padding: 6px 4px 8px 4px;
+            padding: 6px 8px 9px 8px;
             color: {t['muted']};
             font-weight: 700;
             border-radius: 0px;
         }}
+        QPushButton#tabBtn:hover {{
+            color: {t['text']};
+            background: transparent;
+            border: none;
+            border-bottom: 2px solid {t['border_strong']};
+        }}
         QPushButton#tabBtn:checked {{
             color: {t['text']};
+            border: none;
             border-bottom: 2px solid {t['accent1']};
             background: transparent;
         }}
-        QFrame#card, QFrame#panel {{
+        QFrame#heroCard, QFrame#card, QFrame#panel {{
             background-color: {t['panel']};
             border: 1px solid {t['border']};
-            border-radius: 14px;
+            border-radius: 16px;
+        }}
+        QFrame#previewCard {{
+            background-color: {t['card']};
+            border: 1px solid {t['border']};
+            border-radius: 12px;
         }}
         QFrame#downloadItem {{
             background-color: {t['card']};
             border: 1px solid {t['border']};
             border-radius: 12px;
         }}
-        QLabel#panelTitle, QLabel#sectionTitle {{ font-size: 14px; font-weight: 700; color: {t['text']}; }}
+        QFrame#downloadItem:hover {{
+            border: 1px solid {t['border_strong']};
+        }}
+        QFrame#emptyState {{
+            background-color: transparent;
+            border: 1px dashed {t['border_strong']};
+            border-radius: 14px;
+        }}
+        QLabel#emptyIconBadge {{
+            background-color: {t['accent_soft']};
+            border-radius: 22px;
+        }}
+        QToolButton#platformTile {{
+            background-color: {t['card']};
+            border: 1px solid {t['border']};
+            border-radius: 12px;
+            padding: 10px 6px;
+            color: {t['muted']};
+            font-size: 11px;
+            font-weight: 600;
+        }}
+        QToolButton#platformTile:hover {{
+            border: 1px solid {t['accent_border']};
+            background-color: {t['hover_bg']};
+            color: {t['text']};
+        }}
+        QToolButton#platformTile:pressed {{
+            background-color: {t['input_bg']};
+        }}
+        QPushButton#platformChip {{
+            background-color: {t['card']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+            padding: 8px 10px;
+            color: {t['text']};
+            font-size: 12px;
+            font-weight: 600;
+            text-align: left;
+        }}
+        QPushButton#platformChip:hover {{
+            border: 1px solid {t['accent_border']};
+            background-color: {t['hover_bg']};
+        }}
+        QPushButton#platformChip:pressed {{
+            background-color: {t['input_bg']};
+        }}
+        QListWidget#siteList {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+            padding: 4px;
+            color: {t['text']};
+            outline: none;
+        }}
+        QListWidget#siteList::item {{
+            padding: 6px 10px;
+            border-radius: 6px;
+        }}
+        QListWidget#siteList::item:hover {{
+            background-color: {t['hover_bg']};
+        }}
+        QListWidget#siteList::item:selected {{
+            background-color: {t['accent_soft']};
+            color: {t['text']};
+        }}
+        QLabel#panelTitle, QLabel#sectionTitle {{
+            font-size: 14px;
+            font-weight: 700;
+            color: {t['text']};
+        }}
+        QLabel#fieldLabel {{
+            color: {t['muted']};
+            font-size: 11.5px;
+            font-weight: 600;
+        }}
         QLabel#muted {{ color: {t['muted']}; font-size: 12px; }}
         QLabel#itemTitle {{ font-size: 13px; font-weight: 700; color: {t['text']}; }}
         QLabel#itemMeta {{ font-size: 11px; color: {t['muted']}; }}
@@ -751,17 +1096,21 @@ def build_stylesheet(t):
             border: none;
             border-radius: 4px;
             background-color: {t['input_bg']};
-            max-height: 8px;
-            min-height: 8px;
+            max-height: 7px;
+            min-height: 7px;
         }}
         QProgressBar::chunk {{
             border-radius: 4px;
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {t['accent1']}, stop:1 {t['accent2']});
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t['accent1']}, stop:1 {t['accent2']});
         }}
         QScrollArea {{ border: none; background: transparent; }}
-        QScrollBar:vertical {{ width: 8px; background: transparent; }}
-        QScrollBar::handle:vertical {{ background: {t['border']}; border-radius: 4px; min-height: 24px; }}
-        QScrollBar::add-line, QScrollBar::sub-line {{ height: 0px; }}
+        QScrollBar:vertical {{ width: 7px; background: transparent; margin: 2px 0; }}
+        QScrollBar::handle:vertical {{ background: {t['border_strong']}; border-radius: 3px; min-height: 28px; }}
+        QScrollBar::handle:vertical:hover {{ background: {t['accent_border']}; }}
+        QScrollBar:horizontal {{ height: 0px; background: transparent; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ height: 0px; width: 0px; }}
+        QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+        QAbstractScrollArea::corner {{ background: transparent; border: none; }}
     """
 
 
@@ -799,6 +1148,8 @@ def icon_pixmap(name, size=20, color=None):
             svg = fh.read()
         if color:
             svg = svg.replace('currentColor', color)
+            if name in ('tiktok', 'x-twitter'):
+                svg = svg.replace('fill="#FFFFFF"', f'fill="{color}"')
         renderer = QSvgRenderer(QByteArray(svg.encode('utf-8')))
         pixmap = QPixmap(size, size)
         pixmap.fill(Qt.GlobalColor.transparent)
@@ -864,19 +1215,23 @@ def icon_text(name, text, size=16, color='text', object_name=None):
 
 
 def logo_pixmap(size=24):
-    """App logo: accent-colored rounded badge with a white wand glyph."""
-    color = _resolve_color('accent1')
-    key = ('__logo__', size, color)
+    """App logo: accent-gradient rounded badge with a white wand glyph."""
+    c1 = _resolve_color('accent1')
+    c2 = _resolve_color('accent2')
+    key = ('__logo__', size, c1, c2)
     if key in _icon_cache:
         return _icon_cache[key]
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    grad = QLinearGradient(0, 0, size, size)
+    grad.setColorAt(0.0, QColor(c1))
+    grad.setColorAt(1.0, QColor(c2))
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QBrush(QColor(color)))
-    painter.drawRoundedRect(pixmap.rect(), size * 0.25, size * 0.25)
-    glyph = int(size * 0.68)
+    painter.setBrush(QBrush(grad))
+    painter.drawRoundedRect(pixmap.rect(), size * 0.28, size * 0.28)
+    glyph = int(size * 0.64)
     painter.drawPixmap(
         (size - glyph) // 2, (size - glyph) // 2,
         icon_pixmap('wand-sparkles', glyph, '#ffffff'))
@@ -885,47 +1240,171 @@ def logo_pixmap(size=24):
     return pixmap
 
 
+def _round_pixmap(pixmap, w, h, radius=10):
+    """Cover-scale a pixmap to w x h and clip to smooth rounded corners."""
+    out = QPixmap(w, h)
+    out.fill(Qt.GlobalColor.transparent)
+    if pixmap is None or pixmap.isNull():
+        return out
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    clip = QPainterPath()
+    clip.addRoundedRect(QRectF(0, 0, w, h), radius, radius)
+    painter.setClipPath(clip)
+    scaled = pixmap.scaled(
+        w, h,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation)
+    painter.drawPixmap((w - scaled.width()) // 2, (h - scaled.height()) // 2, scaled)
+    painter.end()
+    return out
+
+
 def make_placeholder_pixmap(w, h, icon_name='film'):
     pixmap = QPixmap(w, h)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QBrush(QColor('#232c4d')))
+    painter.setBrush(QBrush(QColor(_resolve_color('input_bg'))))
     painter.drawRoundedRect(pixmap.rect(), 10, 10)
-    icon_size = max(16, int(min(w, h) * 0.45))
+    icon_size = max(16, int(min(w, h) * 0.42))
     icon_pm = icon_pixmap(icon_name, icon_size, _resolve_color('muted'))
     painter.drawPixmap((w - icon_size) // 2, (h - icon_size) // 2, icon_pm)
     painter.end()
     return pixmap
 
 
+class ModernComboBox(QComboBox):
+    """ComboBox with a custom antialiased chevron replacing Qt's native arrow."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(38)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color_key = 'accent1' if (self.underMouse() or self.hasFocus()) else 'muted'
+        pen = QPen(QColor(_resolve_color(color_key)), 1.75)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        cx = self.width() - 16.0
+        cy = self.height() / 2.0
+        path = QPainterPath()
+        path.moveTo(cx - 4.0, cy - 2.0)
+        path.lineTo(cx, cy + 2.5)
+        path.lineTo(cx + 4.0, cy - 2.0)
+        painter.drawPath(path)
+        painter.end()
+
+
+class StepperControl(QFrame):
+    """Clean modern - / + integer stepper replacing default QSpinBox."""
+    valueChanged = pyqtSignal(int)
+
+    def __init__(self, minimum=1, maximum=6, value=2, parent=None):
+        super().__init__(parent)
+        self.setObjectName('stepper')
+        self._min = int(minimum)
+        self._max = int(maximum)
+        self._value = max(self._min, min(self._max, int(value)))
+
+        h = QHBoxLayout(self)
+        h.setContentsMargins(3, 3, 3, 3)
+        h.setSpacing(2)
+
+        self.minus_btn = QPushButton('−')
+        self.minus_btn.setObjectName('stepperBtn')
+        self.minus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.minus_btn.clicked.connect(lambda: self.setValue(self._value - 1))
+
+        self.value_lbl = QLabel(str(self._value))
+        self.value_lbl.setObjectName('stepperValue')
+        self.value_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.plus_btn = QPushButton('+')
+        self.plus_btn.setObjectName('stepperBtn')
+        self.plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.plus_btn.clicked.connect(lambda: self.setValue(self._value + 1))
+
+        h.addWidget(self.minus_btn)
+        h.addWidget(self.value_lbl)
+        h.addWidget(self.plus_btn)
+        self._sync_ui()
+
+    def _sync_ui(self):
+        self.value_lbl.setText(str(self._value))
+        self.minus_btn.setEnabled(self._value > self._min)
+        self.plus_btn.setEnabled(self._value < self._max)
+
+    def value(self):
+        return self._value
+
+    def setValue(self, v):
+        clamped = max(self._min, min(self._max, int(v)))
+        if clamped != self._value:
+            self._value = clamped
+            self._sync_ui()
+            self.valueChanged.emit(clamped)
+
+    def setRange(self, lo, hi):
+        self._min = int(lo)
+        self._max = int(hi)
+        self.setValue(self._value)
+
+
 class BannerWidget(QFrame):
-    """Banner frame that cover-fills itself with an image (uniform scale,
-    centered, cropped overflow) and keeps the stylesheet's rounded corners."""
+    """Banner frame with cover-fill scaling, refined vertical framing, subtle
+    bottom vignette, hairline border, and a compact frosted feature pill."""
 
     def __init__(self, image_path, parent=None):
         super().__init__(parent)
         self.setObjectName('banner')
         self._banner_pixmap = QPixmap(image_path)
 
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.addStretch()
+        badge_row = QHBoxLayout()
+        badge = QLabel('1,200+ Sites  •  4K Video & MP3')
+        badge.setObjectName('bannerPill')
+        badge_row.addWidget(badge)
+        badge_row.addStretch()
+        layout.addLayout(badge_row)
+
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self._banner_pixmap.isNull():
-            return
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        rect = QRectF(self.rect())
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(self.rect()), 18, 18)
+        clip.addRoundedRect(rect, 16, 16)
         painter.setClipPath(clip)
-        scaled = self._banner_pixmap.scaled(
-            self.size(),
-            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-            Qt.TransformationMode.SmoothTransformation)
-        painter.drawPixmap(
-            (self.width() - scaled.width()) // 2,
-            (self.height() - scaled.height()) // 2,
-            scaled)
+
+        if not self._banner_pixmap.isNull():
+            scaled = self._banner_pixmap.scaled(
+                self.size(),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation)
+            x = (self.width() - scaled.width()) // 2
+            y = int((self.height() - scaled.height()) * 0.32)
+            painter.drawPixmap(x, y, scaled)
+
+        vignette = QLinearGradient(0, self.height() * 0.45, 0, self.height())
+        vignette.setColorAt(0.0, QColor(8, 11, 22, 0))
+        vignette.setColorAt(1.0, QColor(8, 11, 22, 184))
+        painter.fillRect(self.rect(), vignette)
+
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
         painter.end()
 
 
@@ -939,20 +1418,18 @@ class ToggleSwitch(QAbstractButton):
         self.setCheckable(True)
         self.setChecked(checked)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(44, 24)
-        self._knob_pos = 23.0 if checked else 3.0
+        self.setFixedSize(42, 24)
+        self._knob_pos = 21.0 if checked else 3.0
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(150)
         self._anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._anim.valueChanged.connect(self._on_knob_moved)
         self.toggled.connect(self._animate)
-        self._on_color = QColor('#8b5cf6')
-        self._off_color = QColor('#2a3358')
 
     def _animate(self, checked):
         self._anim.stop()
         self._anim.setStartValue(self._knob_pos)
-        self._anim.setEndValue(23.0 if checked else 3.0)
+        self._anim.setEndValue(21.0 if checked else 3.0)
         self._anim.start()
 
     def _on_knob_moved(self, value):
@@ -963,10 +1440,12 @@ class ToggleSwitch(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect()
-        bg_color = self._on_color if self.isChecked() else self._off_color
+        bg_hex = _resolve_color('accent1' if self.isChecked() else 'off_track')
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(bg_color))
+        painter.setBrush(QBrush(QColor(bg_hex)))
         painter.drawRoundedRect(0, 0, rect.width(), rect.height(), 12, 12)
+        painter.setBrush(QBrush(QColor(0, 0, 0, 40)))
+        painter.drawEllipse(QRectF(self._knob_pos, 4, 18, 18))
         painter.setBrush(QBrush(QColor('#ffffff')))
         painter.drawEllipse(QRectF(self._knob_pos, 3, 18, 18))
         painter.end()
@@ -991,7 +1470,7 @@ class DownloadItemWidget(QFrame):
         self.thumb.setFixedSize(56, 56)
         self.thumb.setScaledContents(True)
         if task.thumb_pixmap is not None and not task.thumb_pixmap.isNull():
-            self.thumb.setPixmap(task.thumb_pixmap)
+            self.thumb.setPixmap(_round_pixmap(task.thumb_pixmap, 56, 56, 10))
         else:
             self.thumb.setPixmap(make_placeholder_pixmap(56, 56))
         layout.addWidget(self.thumb)
@@ -1092,6 +1571,267 @@ class DownloadItemWidget(QFrame):
     def _open_folder(self):
         path = self.task.save_path or os.path.expanduser('~')
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+
+# ---------------------------------------------------------------------------
+# Supported platforms & "More..." browser dialog
+# ---------------------------------------------------------------------------
+
+FEATURED_PLATFORMS = [
+    ('youtube', 'YouTube', 'https://www.youtube.com'),
+    ('tiktok', 'TikTok', 'https://www.tiktok.com'),
+    ('instagram', 'Instagram', 'https://www.instagram.com'),
+    ('x-twitter', 'Twitter / X', 'https://x.com'),
+    ('facebook', 'Facebook', 'https://www.facebook.com'),
+]
+
+EXTRA_POPULAR_PLATFORMS = [
+    ('Vimeo', 'https://vimeo.com', '#1AB7EA'),
+    ('Reddit', 'https://www.reddit.com', '#FF4500'),
+    ('Twitch', 'https://www.twitch.tv', '#9146FF'),
+    ('SoundCloud', 'https://soundcloud.com', '#FF5500'),
+    ('Dailymotion', 'https://www.dailymotion.com', '#0066DC'),
+    ('Pinterest', 'https://www.pinterest.com', '#E60023'),
+    ('Bilibili', 'https://www.bilibili.com', '#00A1D6'),
+    ('Threads', 'https://www.threads.net', '#8a93b8'),
+    ('LinkedIn', 'https://www.linkedin.com', '#0A66C2'),
+    ('Rumble', 'https://rumble.com', '#85C742'),
+    ('Bandcamp', 'https://bandcamp.com', '#1DA0C3'),
+    ('Kick', 'https://kick.com', '#53FC18'),
+]
+
+YTDLP_SUPPORTED_SITES_URL = 'https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md'
+
+KNOWN_PLATFORM_URLS = {
+    'youtube': 'https://www.youtube.com',
+    'tiktok': 'https://www.tiktok.com',
+    'instagram': 'https://www.instagram.com',
+    'twitter': 'https://x.com',
+    'x': 'https://x.com',
+    'facebook': 'https://www.facebook.com',
+    **{name.lower(): url for name, url, _ in EXTRA_POPULAR_PLATFORMS},
+}
+
+_ytdlp_sites_cache = None
+
+
+def _color_dot_icon(hex_color, size=10):
+    """Create a small antialiased filled circle icon in the given hex color."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(QColor(hex_color)))
+    painter.drawEllipse(0, 0, size, size)
+    painter.end()
+    return QIcon(pm)
+
+
+def _get_ytdlp_supported_sites():
+    """Return a cached sorted list of (base_name, description, search_key)
+    for all working, visible extractors in the installed yt-dlp."""
+    global _ytdlp_sites_cache
+    if _ytdlp_sites_cache is not None:
+        return _ytdlp_sites_cache
+
+    grouped = {}
+    for ie in yt_dlp.extractor.list_extractors():
+        if not ie.working():
+            continue
+        desc = getattr(ie, 'IE_DESC', None)
+        if desc is False:
+            continue
+        ie_name = (getattr(ie, 'IE_NAME', '') or '').strip()
+        if not ie_name or ie_name == 'generic':
+            continue
+        base = ie_name.split(':', 1)[0]
+        is_exact = ':' not in ie_name
+        clean_desc = desc.strip() if isinstance(desc, str) else ''
+
+        entry = grouped.get(base)
+        if entry is None:
+            grouped[base] = {
+                'desc': clean_desc,
+                'exact_desc': is_exact and bool(clean_desc),
+                'names': {ie_name.lower()},
+            }
+        else:
+            entry['names'].add(ie_name.lower())
+            if clean_desc:
+                if is_exact and not entry['exact_desc']:
+                    entry['desc'] = clean_desc
+                    entry['exact_desc'] = True
+                elif not entry['desc']:
+                    entry['desc'] = clean_desc
+
+    sites = []
+    for base, info in grouped.items():
+        desc = info['desc']
+        search_parts = [base.lower()]
+        if desc:
+            search_parts.append(desc.lower())
+        search_parts.extend(info['names'])
+        sites.append((base, desc, ' '.join(search_parts)))
+
+    sites.sort(key=lambda item: item[0].lower())
+    _ytdlp_sites_cache = sites
+    return _ytdlp_sites_cache
+
+
+class MorePlatformsDialog(QDialog):
+    """Themed dialog showing extra popular clickable platforms and a live-
+    searchable list of all working sites supported by the installed yt-dlp."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Supported Platforms — WizVid')
+        self.setMinimumSize(560, 580)
+        self.resize(600, 620)
+        self._sites = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 18)
+        layout.setSpacing(14)
+
+        header = icon_text('globe', 'More Supported Platforms', 18, 'accent1', 'sectionTitle')
+        layout.addWidget(header)
+
+        subtitle = QLabel(
+            'Click a popular platform to open it in your browser, '
+            'or search all sites supported by yt-dlp.'
+        )
+        subtitle.setObjectName('muted')
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+
+        popular_lbl = QLabel('Popular Platforms')
+        popular_lbl.setObjectName('sectionTitle')
+        layout.addWidget(popular_lbl)
+
+        popular_grid = QGridLayout()
+        popular_grid.setSpacing(8)
+        for i, (name, url, color) in enumerate(EXTRA_POPULAR_PLATFORMS):
+            chip = QPushButton(name)
+            chip.setObjectName('platformChip')
+            chip.setIcon(_color_dot_icon(color, 10))
+            chip.setIconSize(QSize(10, 10))
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setToolTip(f'Open {name} ({url})')
+            chip.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            popular_grid.addWidget(chip, i // 4, i % 4)
+        layout.addLayout(popular_grid)
+
+        sites_hdr = QHBoxLayout()
+        sites_lbl = QLabel('All Supported Sites (yt-dlp)')
+        sites_lbl.setObjectName('sectionTitle')
+        sites_hdr.addWidget(sites_lbl)
+        sites_hdr.addStretch()
+        self.count_label = QLabel('Loading...')
+        self.count_label.setObjectName('muted')
+        sites_hdr.addWidget(self.count_label)
+        layout.addLayout(sites_hdr)
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText(
+            'Search supported sites (e.g. vimeo, reddit, twitch, bbc)...'
+        )
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(self._filter_sites)
+        layout.addWidget(self.search_input)
+
+        self.site_list = QListWidget()
+        self.site_list.setObjectName('siteList')
+        self.site_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.site_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.site_list.setUniformItemSizes(True)
+        self.site_list.itemActivated.connect(self._on_site_activated)
+        layout.addWidget(self.site_list, 1)
+
+        footer = QHBoxLayout()
+        full_list_btn = QPushButton(' Full yt-dlp List')
+        set_btn_icon(full_list_btn, 'globe', 14, 'accent1')
+        full_list_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        full_list_btn.setToolTip(YTDLP_SUPPORTED_SITES_URL)
+        full_list_btn.clicked.connect(
+            lambda _=False: QDesktopServices.openUrl(QUrl(YTDLP_SUPPORTED_SITES_URL))
+        )
+        footer.addWidget(full_list_btn)
+        footer.addStretch()
+        close_btn = QPushButton('Close')
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        layout.addLayout(footer)
+
+        if _ytdlp_sites_cache is not None:
+            self._load_sites()
+        else:
+            placeholder = QListWidgetItem('Loading supported sites from yt-dlp...')
+            placeholder.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.site_list.addItem(placeholder)
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(0)
+            timer.timeout.connect(self._load_sites)
+            timer.start()
+
+    def _load_sites(self):
+        needs_cursor = _ytdlp_sites_cache is None
+        if needs_cursor:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._sites = _get_ytdlp_supported_sites()
+        except Exception as e:
+            self._sites = []
+            self.site_list.clear()
+            err_item = QListWidgetItem(f'Could not load yt-dlp site list: {e}')
+            err_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.site_list.addItem(err_item)
+            self.count_label.setText('Error')
+            return
+        finally:
+            if needs_cursor:
+                QApplication.restoreOverrideCursor()
+        self._filter_sites(self.search_input.text())
+
+    def _filter_sites(self, query):
+        tokens = query.strip().lower().split()
+        if tokens:
+            matches = [
+                s for s in self._sites
+                if all(tok in s[2] for tok in tokens)
+            ]
+        else:
+            matches = self._sites
+
+        self.site_list.setUpdatesEnabled(False)
+        try:
+            self.site_list.clear()
+            for base, desc, _ in matches:
+                if desc and desc.lower() != base.lower():
+                    label = f'{base}  —  {desc}'
+                else:
+                    label = base
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, base)
+                if base.lower() in KNOWN_PLATFORM_URLS:
+                    item.setToolTip('Double-click or press Enter to open in browser')
+                self.site_list.addItem(item)
+        finally:
+            self.site_list.setUpdatesEnabled(True)
+
+        if not tokens:
+            self.count_label.setText(f'{len(matches):,} sites')
+        else:
+            self.count_label.setText(f'{len(matches):,} of {len(self._sites):,} sites')
+
+    def _on_site_activated(self, item):
+        base = item.data(Qt.ItemDataRole.UserRole)
+        if not base:
+            return
+        url = KNOWN_PLATFORM_URLS.get(base.lower())
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
 
 
 # ---------------------------------------------------------------------------
@@ -1338,12 +2078,10 @@ class VideoDownloader(QWidget):
         body.addWidget(self.stack, 1)
 
         self.home_page = self.build_home_page()
-        self.downloads_page = self.build_downloads_page()
         self.history_page = self.build_history_page()
         self.settings_page = self.build_settings_page()
 
         self.stack.addWidget(self.home_page)
-        self.stack.addWidget(self.downloads_page)
         self.stack.addWidget(self.history_page)
         self.stack.addWidget(self.settings_page)
 
@@ -1351,42 +2089,44 @@ class VideoDownloader(QWidget):
         sidebar = QWidget()
         sidebar.setObjectName('sidebar')
         sidebar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        sidebar.setFixedWidth(230)
+        sidebar.setFixedWidth(220)
 
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(18, 24, 18, 24)
+        layout.setContentsMargins(16, 22, 16, 20)
         layout.setSpacing(6)
 
         logo_row = QHBoxLayout()
+        logo_row.setSpacing(10)
         logo_icon = QLabel()
-        logo_icon.setProperty('wiz_logo', 24)
-        logo_icon.setPixmap(logo_pixmap(24))
+        logo_icon.setProperty('wiz_logo', 30)
+        logo_icon.setPixmap(logo_pixmap(30))
         logo_row.addWidget(logo_icon)
         logo_text = QVBoxLayout()
         logo_text.setSpacing(0)
-        title = QLabel('Wiz<span style="color:#8b5cf6;">Vid</span>')
-        title.setObjectName('logoTitle')
+        self.logo_title_lbl = QLabel(
+            f'Wiz<span style="color:{CURRENT_THEME["accent1"]};">Vid</span>')
+        self.logo_title_lbl.setObjectName('logoTitle')
         subtitle = QLabel('FANTASY DOWNLOADER')
         subtitle.setObjectName('logoSubtitle')
-        logo_text.addWidget(title)
+        logo_text.addWidget(self.logo_title_lbl)
         logo_text.addWidget(subtitle)
         logo_row.addLayout(logo_text)
         logo_row.addStretch()
         layout.addLayout(logo_row)
-        layout.addSpacing(28)
+        layout.addSpacing(26)
 
         self.nav_buttons = {}
         nav_items = [
             ('home', 'house', 'Home'),
-            ('downloads', 'inbox', 'Downloads'),
             ('history', 'history', 'History'),
             ('settings', 'settings', 'Settings'),
         ]
         for key, icon_name, label in nav_items:
-            btn = QPushButton(label)
+            btn = QPushButton(f'  {label}')
             btn.setObjectName('navButton')
-            btn.setFixedHeight(44)
-            set_btn_icon(btn, icon_name, 17, 'text', checked_color='#ffffff')
+            btn.setFixedHeight(42)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            set_btn_icon(btn, icon_name, 17, 'muted', checked_color='accent1')
             btn.setCheckable(True)
             btn.clicked.connect(lambda checked, k=key: self.switch_page(k))
             layout.addWidget(btn)
@@ -1394,39 +2134,63 @@ class VideoDownloader(QWidget):
         self.nav_buttons['home'].setChecked(True)
 
         layout.addStretch()
+        div = QFrame()
+        div.setObjectName('divider')
+        layout.addWidget(div)
+        layout.addSpacing(10)
         quote = QLabel('"Better Videos.\nBigger Dreams."')
         quote.setObjectName('muted')
         quote.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(quote)
-        version = QLabel('WizVid v2.0')
-        version.setObjectName('muted')
-        version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(version)
+        layout.addSpacing(4)
+        ver_row = QHBoxLayout()
+        ver_row.addStretch()
+        version = QLabel('v2.0')
+        version.setObjectName('versionPill')
+        ver_row.addWidget(version)
+        ver_row.addStretch()
+        layout.addLayout(ver_row)
 
         return sidebar
 
     def switch_page(self, key):
-        pages = {'home': 0, 'downloads': 1, 'history': 2, 'settings': 3}
+        pages = {'home': 0, 'history': 1, 'settings': 2}
         for k, btn in self.nav_buttons.items():
             btn.setChecked(k == key)
         self.stack.setCurrentIndex(pages[key])
 
     # -- shared small builders -----------------------------------------
 
-    def _labeled_combo(self, parent_layout, label_text, items, current):
-        col = QVBoxLayout()
-        col.setSpacing(4)
-        lbl = QLabel(label_text)
-        lbl.setObjectName('muted')
-        col.addWidget(lbl)
-        combo = QComboBox()
-        combo.addItems(items)
-        idx = combo.findText(current)
-        if idx != -1:
-            combo.setCurrentIndex(idx)
-        col.addWidget(combo)
-        parent_layout.addLayout(col)
-        return combo
+    def _make_empty_state(self, icon_name, title, subtitle):
+        box = QFrame()
+        box.setObjectName('emptyState')
+        v = QVBoxLayout(box)
+        v.setContentsMargins(20, 28, 20, 28)
+        v.setSpacing(8)
+        badge_row = QHBoxLayout()
+        badge_row.addStretch()
+        badge = QLabel()
+        badge.setObjectName('emptyIconBadge')
+        badge.setFixedSize(44, 44)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setProperty('wiz_icon', icon_name)
+        badge.setProperty('wiz_icon_size', 20)
+        badge.setProperty('wiz_icon_color', 'accent1')
+        apply_widget_icon(badge)
+        badge_row.addWidget(badge)
+        badge_row.addStretch()
+        v.addLayout(badge_row)
+        t_lbl = QLabel(title)
+        t_lbl.setObjectName('itemTitle')
+        t_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(t_lbl)
+        if subtitle:
+            s_lbl = QLabel(subtitle)
+            s_lbl.setObjectName('muted')
+            s_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            s_lbl.setWordWrap(True)
+            v.addWidget(s_lbl)
+        return box
 
     def _make_list_container(self):
         scroll = QScrollArea()
@@ -1434,12 +2198,13 @@ class VideoDownloader(QWidget):
         scroll.setMinimumHeight(200)
         inner = QWidget()
         v = QVBoxLayout(inner)
+        v.setContentsMargins(0, 2, 0, 0)
         v.setSpacing(10)
         v.addStretch()
         scroll.setWidget(inner)
         return scroll, v
 
-    def _rebuild_list(self, layout, tasks, mode, empty_text):
+    def _rebuild_list(self, layout, tasks, mode, empty_title, empty_subtitle=''):
         while layout.count() > 1:
             item = layout.takeAt(0)
             w = item.widget()
@@ -1448,40 +2213,11 @@ class VideoDownloader(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         if not tasks:
-            empty = QLabel(empty_text)
-            empty.setObjectName('muted')
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.insertWidget(0, empty)
+            icon_name = 'inbox' if mode == 'active' else 'circle-check'
+            layout.insertWidget(0, self._make_empty_state(icon_name, empty_title, empty_subtitle))
         else:
             for i, task in enumerate(tasks):
                 layout.insertWidget(i, DownloadItemWidget(task, mode))
-
-    def _quick_row(self, icon_name, title, subtitle, action_widget):
-        row = QFrame()
-        h = QHBoxLayout(row)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(10)
-        icon_lbl = QLabel()
-        icon_lbl.setProperty('wiz_icon', icon_name)
-        icon_lbl.setProperty('wiz_icon_size', 16)
-        icon_lbl.setProperty('wiz_icon_color', 'text')
-        apply_widget_icon(icon_lbl)
-        h.addWidget(icon_lbl)
-        text_col = QVBoxLayout()
-        text_col.setSpacing(0)
-        title_lbl = QLabel(title)
-        title_lbl.setStyleSheet('font-size: 12px; font-weight: 600;')
-        text_col.addWidget(title_lbl)
-        if isinstance(subtitle, QLabel):
-            subtitle.setObjectName('itemMeta')
-            text_col.addWidget(subtitle)
-        elif isinstance(subtitle, str) and subtitle:
-            sub_lbl = QLabel(subtitle)
-            sub_lbl.setObjectName('itemMeta')
-            text_col.addWidget(sub_lbl)
-        h.addLayout(text_col, 1)
-        h.addWidget(action_widget)
-        return row
 
     def _toggle_row(self, title, subtitle, toggle_widget):
         row = QHBoxLayout()
@@ -1497,22 +2233,6 @@ class VideoDownloader(QWidget):
         row.addWidget(toggle_widget)
         return row
 
-    def _settings_field_row(self, label_text, inner_layout):
-        col = QVBoxLayout()
-        col.setSpacing(4)
-        lbl = QLabel(label_text)
-        lbl.setObjectName('muted')
-        col.addWidget(lbl)
-        col.addLayout(inner_layout)
-        return col
-
-    def _make_chevron_btn(self, callback):
-        btn = QPushButton()
-        btn.setObjectName('iconBtn')
-        set_btn_icon(btn, 'chevron-right', 14, 'muted')
-        btn.clicked.connect(callback)
-        return btn
-
     # ------------------------------------------------------------------
     # Home page
     # ------------------------------------------------------------------
@@ -1520,7 +2240,7 @@ class VideoDownloader(QWidget):
     def build_home_page(self):
         page = QWidget()
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 24, 28, 24)
+        outer.setContentsMargins(24, 20, 24, 20)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1528,12 +2248,13 @@ class VideoDownloader(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 4, 0)
         layout.setSpacing(18)
 
         banner_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)), 'assets', 'wizvid_banner1.png')
         banner = BannerWidget(banner_path)
-        banner.setFixedHeight(120)
+        banner.setFixedHeight(148)
         layout.addWidget(banner)
 
         columns = QHBoxLayout()
@@ -1542,42 +2263,76 @@ class VideoDownloader(QWidget):
 
         left_col = QVBoxLayout()
         left_col.setSpacing(16)
-        columns.addLayout(left_col, 2)
+        columns.addLayout(left_col, 5)
+
+        # Hero download card ------------------------------------------------
+        hero = QFrame()
+        hero.setObjectName('heroCard')
+        hc = QVBoxLayout(hero)
+        hc.setContentsMargins(18, 18, 18, 18)
+        hc.setSpacing(14)
 
         url_row = QHBoxLayout()
+        url_row.setSpacing(8)
         self.url_input = QLineEdit()
-        self.url_input.setPlaceholderText('Paste video URL here...')
+        self.url_input.setObjectName('urlInput')
+        self.url_input.setPlaceholderText('Paste video or playlist URL here...')
         self.url_input.setFixedHeight(46)
-        self.url_input.setTextMargins(34, 0, 10, 0)
+        self.url_input.setTextMargins(36, 0, 10, 0)
+        self.url_input.setClearButtonEnabled(True)
         self.url_input.returnPressed.connect(self.parse_url)
         url_icon = QLabel(self.url_input)
         url_icon.setProperty('wiz_icon', 'link')
         url_icon.setProperty('wiz_icon_size', 16)
         url_icon.setProperty('wiz_icon_color', 'muted')
         apply_widget_icon(url_icon)
-        url_icon.move(12, (46 - 16) // 2)
+        url_icon.move(13, (46 - 16) // 2)
         url_icon.show()
         url_row.addWidget(self.url_input, 1)
-        self.parse_btn = QPushButton('Parse')
-        self.parse_btn.setObjectName('primaryBtn')
-        set_btn_icon(self.parse_btn, 'sparkles', 15, '#ffffff')
+
+        self.batch_header_lbl = QLabel('Batch Mode — paste one URL per line')
+        self.batch_header_lbl.setObjectName('fieldLabel')
+        self.batch_header_lbl.setVisible(False)
+        url_row.addWidget(self.batch_header_lbl, 1)
+
+        self.parse_btn = QPushButton(' Parse')
+        self.parse_btn.setObjectName('secondaryAccentBtn')
+        set_btn_icon(self.parse_btn, 'sparkles', 15, 'accent1')
+        self.parse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.parse_btn.setFixedHeight(46)
-        self.parse_btn.setFixedWidth(130)
+        self.parse_btn.setFixedWidth(114)
         self.parse_btn.clicked.connect(self.parse_url)
         url_row.addWidget(self.parse_btn)
-        left_col.addLayout(url_row)
+
+        self.batch_toggle_btn = QPushButton(' Batch')
+        self.batch_toggle_btn.setObjectName('batchBtn')
+        self.batch_toggle_btn.setCheckable(True)
+        self.batch_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.batch_toggle_btn.setFixedHeight(46)
+        self.batch_toggle_btn.setToolTip('Toggle multi-URL batch mode (one link per line)')
+        set_btn_icon(self.batch_toggle_btn, 'layers', 15, 'muted', checked_color='accent1')
+        self.batch_toggle_btn.toggled.connect(self._toggle_batch_mode)
+        url_row.addWidget(self.batch_toggle_btn)
+        hc.addLayout(url_row)
+
+        self.batch_input = QTextEdit()
+        self.batch_input.setPlaceholderText(
+            'Paste multiple video or playlist URLs, one per line...')
+        self.batch_input.setFixedHeight(92)
+        self.batch_input.setVisible(False)
+        hc.addWidget(self.batch_input)
 
         self.preview_card = QFrame()
-        self.preview_card.setObjectName('card')
+        self.preview_card.setObjectName('previewCard')
         self.preview_card.setVisible(False)
         pc_layout = QHBoxLayout(self.preview_card)
-        pc_layout.setContentsMargins(14, 14, 14, 14)
+        pc_layout.setContentsMargins(12, 12, 12, 12)
         pc_layout.setSpacing(14)
         self.preview_thumb = QLabel()
-        self.preview_thumb.setFixedSize(150, 90)
-        self.preview_thumb.setScaledContents(True)
+        self.preview_thumb.setFixedSize(150, 88)
         pc_layout.addWidget(self.preview_thumb)
         pc_text = QVBoxLayout()
+        pc_text.setSpacing(4)
         self.preview_title = QLabel('')
         self.preview_title.setObjectName('itemTitle')
         self.preview_title.setWordWrap(True)
@@ -1590,52 +2345,103 @@ class VideoDownloader(QWidget):
         pc_text.addWidget(self.preview_meta)
         pc_text.addWidget(self.preview_desc)
         pc_layout.addLayout(pc_text, 1)
-        left_col.addWidget(self.preview_card)
+        hc.addWidget(self.preview_card)
 
-        options_row = QHBoxLayout()
-        options_row.setSpacing(14)
-        self.format_combo = self._labeled_combo(
-            options_row, 'Format', self.FORMAT_OPTIONS, self.default_format)
-        self.quality_combo = self._labeled_combo(
-            options_row, 'Quality', self.QUALITY_OPTIONS, self.default_quality)
-        self.audio_combo = self._labeled_combo(
-            options_row, 'Audio (for MP3)', self.AUDIO_OPTIONS, self.default_audio)
-        self.format_combo.currentTextChanged.connect(self._on_settings_format_changed)
+        # Compact single-row controls: Format segment | Quality/Bitrate | Save to
+        controls_row = QHBoxLayout()
+        controls_row.setSpacing(12)
+
+        fmt_col = QVBoxLayout()
+        fmt_col.setSpacing(5)
+        fmt_lbl = QLabel('Format')
+        fmt_lbl.setObjectName('fieldLabel')
+        fmt_col.addWidget(fmt_lbl)
+        seg_track = QFrame()
+        seg_track.setObjectName('segmentTrack')
+        seg_track.setFixedHeight(38)
+        seg_h = QHBoxLayout(seg_track)
+        seg_h.setContentsMargins(3, 3, 3, 3)
+        seg_h.setSpacing(2)
+        is_video = self.default_format.startswith('MP4')
+        self.video_mode_btn = QPushButton('Video (MP4)')
+        self.video_mode_btn.setObjectName('segmentBtn')
+        self.video_mode_btn.setCheckable(True)
+        self.video_mode_btn.setChecked(is_video)
+        self.video_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.video_mode_btn.clicked.connect(
+            lambda: self._on_settings_format_changed(self.FORMAT_OPTIONS[0]))
+        self.audio_mode_btn = QPushButton('Audio (MP3)')
+        self.audio_mode_btn.setObjectName('segmentBtn')
+        self.audio_mode_btn.setCheckable(True)
+        self.audio_mode_btn.setChecked(not is_video)
+        self.audio_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.audio_mode_btn.clicked.connect(
+            lambda: self._on_settings_format_changed(self.FORMAT_OPTIONS[1]))
+        seg_h.addWidget(self.video_mode_btn)
+        seg_h.addWidget(self.audio_mode_btn)
+        fmt_col.addWidget(seg_track)
+        controls_row.addLayout(fmt_col)
+
+        qual_col = QVBoxLayout()
+        qual_col.setSpacing(5)
+        self.home_quality_label = QLabel('Quality' if is_video else 'Audio Bitrate')
+        self.home_quality_label.setObjectName('fieldLabel')
+        qual_col.addWidget(self.home_quality_label)
+        self.quality_combo = ModernComboBox()
+        self.quality_combo.addItems(self.QUALITY_OPTIONS)
+        idx = self.quality_combo.findText(self.default_quality)
+        if idx != -1:
+            self.quality_combo.setCurrentIndex(idx)
         self.quality_combo.currentTextChanged.connect(self._on_settings_quality_changed)
+        self.quality_combo.setVisible(is_video)
+        self.audio_combo = ModernComboBox()
+        self.audio_combo.addItems(self.AUDIO_OPTIONS)
+        idx = self.audio_combo.findText(self.default_audio)
+        if idx != -1:
+            self.audio_combo.setCurrentIndex(idx)
         self.audio_combo.currentTextChanged.connect(self._on_settings_audio_changed)
-        left_col.addLayout(options_row)
+        self.audio_combo.setVisible(not is_video)
+        qual_col.addWidget(self.quality_combo)
+        qual_col.addWidget(self.audio_combo)
+        controls_row.addLayout(qual_col, 1)
 
-        save_row = QVBoxLayout()
-        save_row.setSpacing(4)
-        save_label = QLabel('Save to')
-        save_label.setObjectName('muted')
-        save_row.addWidget(save_label)
-        path_row = QHBoxLayout()
-        self.path_field = QLineEdit(self.download_path)
-        self.path_field.setReadOnly(True)
-        path_row.addWidget(self.path_field, 1)
-        folder_btn = QPushButton()
-        folder_btn.setObjectName('iconBtn')
-        set_btn_icon(folder_btn, 'folder-open', 15, 'text')
-        folder_btn.clicked.connect(self.select_folder)
-        path_row.addWidget(folder_btn)
-        save_row.addLayout(path_row)
-        left_col.addLayout(save_row)
+        save_col = QVBoxLayout()
+        save_col.setSpacing(5)
+        save_lbl = QLabel('Save to')
+        save_lbl.setObjectName('fieldLabel')
+        save_col.addWidget(save_lbl)
+        self.path_btn = QPushButton(f' {self._short_path(self.download_path)}')
+        self.path_btn.setObjectName('folderPill')
+        self.path_btn.setFixedHeight(38)
+        set_btn_icon(self.path_btn, 'folder-open', 14, 'muted')
+        self.path_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.path_btn.setToolTip(self.download_path)
+        self.path_btn.clicked.connect(self.select_folder)
+        save_col.addWidget(self.path_btn)
+        controls_row.addLayout(save_col, 1)
 
-        download_btn = QPushButton('  Download Now')
-        download_btn.setObjectName('primaryBtn')
-        set_btn_icon(download_btn, 'download', 17, '#ffffff')
-        download_btn.setFixedHeight(48)
-        download_btn.clicked.connect(self.start_download_from_home)
-        left_col.addWidget(download_btn)
+        hc.addLayout(controls_row)
+
+        self.download_btn = QPushButton('  Download Now')
+        self.download_btn.setObjectName('primaryBtn')
+        set_btn_icon(self.download_btn, 'download', 17, '#ffffff')
+        self.download_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.download_btn.setFixedHeight(46)
+        self.download_btn.clicked.connect(self.start_download_from_home)
+        hc.addWidget(self.download_btn)
+
+        left_col.addWidget(hero)
 
         tabs_row = QHBoxLayout()
+        tabs_row.setSpacing(6)
         self.active_tab_btn = QPushButton('Active Downloads')
         self.active_tab_btn.setObjectName('tabBtn')
+        self.active_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.active_tab_btn.setCheckable(True)
         self.active_tab_btn.setChecked(True)
         self.completed_tab_btn = QPushButton('Completed')
         self.completed_tab_btn.setObjectName('tabBtn')
+        self.completed_tab_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.completed_tab_btn.setCheckable(True)
         self.active_tab_btn.clicked.connect(lambda: self._select_home_tab('active'))
         self.completed_tab_btn.clicked.connect(lambda: self._select_home_tab('completed'))
@@ -1644,6 +2450,7 @@ class VideoDownloader(QWidget):
         tabs_row.addStretch()
         clear_all_btn = QPushButton(' Clear All')
         clear_all_btn.setObjectName('dangerBtn')
+        clear_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         set_btn_icon(clear_all_btn, 'trash', 14, 'danger')
         clear_all_btn.clicked.connect(self.clear_home_tab)
         tabs_row.addWidget(clear_all_btn)
@@ -1657,10 +2464,10 @@ class VideoDownloader(QWidget):
         left_col.addWidget(self.home_list_stack)
 
         right_col = QVBoxLayout()
-        right_col.setSpacing(18)
-        columns.addLayout(right_col, 1)
+        right_col.setSpacing(16)
+        columns.addLayout(right_col, 3)
         right_col.addWidget(self.build_platforms_panel())
-        right_col.addWidget(self.build_quick_settings_panel())
+        right_col.addWidget(self.build_session_stats_panel())
         right_col.addStretch()
 
         layout.addStretch()
@@ -1675,62 +2482,122 @@ class VideoDownloader(QWidget):
         layout.addWidget(title)
         grid = QGridLayout()
         grid.setSpacing(10)
-        platforms = [
-            ('youtube', 'YouTube'), ('tiktok', 'TikTok'), ('instagram', 'Instagram'),
-            ('x-twitter', 'Twitter / X'), ('facebook', 'Facebook'), ('ellipsis', 'More...'),
-        ]
-        for i, (icon_name, name) in enumerate(platforms):
-            item = QFrame()
-            item.setObjectName('downloadItem')
-            v = QVBoxLayout(item)
-            v.setContentsMargins(10, 10, 10, 10)
-            v.setSpacing(4)
-            icon_lbl = QLabel()
-            icon_lbl.setProperty('wiz_icon', icon_name)
-            icon_lbl.setProperty('wiz_icon_size', 22)
+        platforms = list(FEATURED_PLATFORMS) + [('ellipsis', 'More...', None)]
+        for i, (icon_name, name, url) in enumerate(platforms):
+            btn = QToolButton()
+            btn.setObjectName('platformTile')
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            btn.setText(name)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            btn.setProperty('wiz_icon', icon_name)
+            btn.setProperty('wiz_icon_size', 22)
             if icon_name == 'ellipsis':
-                icon_lbl.setProperty('wiz_icon_color', 'muted')
-            apply_widget_icon(icon_lbl)
-            icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            name_lbl = QLabel(name)
-            name_lbl.setObjectName('itemMeta')
-            name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            v.addWidget(icon_lbl)
-            v.addWidget(name_lbl)
-            grid.addWidget(item, i // 3, i % 3)
+                btn.setProperty('wiz_icon_color', 'muted')
+            elif icon_name in ('tiktok', 'x-twitter'):
+                btn.setProperty('wiz_icon_color', 'text')
+            apply_widget_icon(btn)
+            if url:
+                btn.setToolTip(f'Open {name} ({url})')
+                btn.clicked.connect(lambda _=False, u=url: self._open_external_url(u))
+            else:
+                btn.setToolTip('Browse more platforms & search all yt-dlp supported sites')
+                btn.clicked.connect(self.open_more_platforms_dialog)
+            grid.addWidget(btn, i // 3, i % 3)
         layout.addLayout(grid)
         return panel
 
-    def build_quick_settings_panel(self):
+    def _open_external_url(self, url):
+        QDesktopServices.openUrl(QUrl(url))
+
+    def open_more_platforms_dialog(self):
+        dlg = MorePlatformsDialog(self)
+        dlg.exec()
+
+    def _make_stat_tile(self, value_text, label_text, value_obj_name='statValue'):
+        tile = QFrame()
+        tile.setObjectName('statTile')
+        v = QVBoxLayout(tile)
+        v.setContentsMargins(10, 12, 10, 12)
+        v.setSpacing(2)
+        val_lbl = QLabel(value_text)
+        val_lbl.setObjectName(value_obj_name)
+        val_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cap_lbl = QLabel(label_text)
+        cap_lbl.setObjectName('itemMeta')
+        cap_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(val_lbl)
+        v.addWidget(cap_lbl)
+        return tile, val_lbl
+
+    def build_session_stats_panel(self):
         panel = QFrame()
         panel.setObjectName('panel')
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(14)
-        title = icon_text('zap', 'Quick Settings', 17, 'accent1', 'panelTitle')
+        layout.setSpacing(12)
+        title = icon_text('zap', 'Session Overview', 16, 'accent1', 'panelTitle')
         layout.addWidget(title)
 
-        self.qs_folder_label = QLabel(self._short_path(self.download_path))
-        layout.addWidget(self._quick_row(
-            'folder', 'Download Folder', self.qs_folder_label,
-            self._make_chevron_btn(self.select_folder)))
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        t_active, self.stat_active_lbl = self._make_stat_tile(
+            str(len(self.active_tasks)), 'Active', 'statValueAccent')
+        t_done, self.stat_completed_lbl = self._make_stat_tile(
+            str(len(self.completed_tasks)), 'Completed', 'statValueSuccess')
+        t_hist, self.stat_history_lbl = self._make_stat_tile(
+            str(len(self.history)), 'Saved Total', 'statValue')
+        t_par, self.stat_parallel_lbl = self._make_stat_tile(
+            str(self.max_concurrent), 'Max Parallel', 'statValue')
+        grid.addWidget(t_active, 0, 0)
+        grid.addWidget(t_done, 0, 1)
+        grid.addWidget(t_hist, 1, 0)
+        grid.addWidget(t_par, 1, 1)
+        layout.addLayout(grid)
 
-        self.qs_format_combo = QComboBox()
-        self.qs_format_combo.addItems(['MP4', 'MP3'])
-        self.qs_format_combo.setCurrentText('MP4' if 'MP4' in self.default_format else 'MP3')
-        self.qs_format_combo.currentTextChanged.connect(self._on_quick_format_changed)
-        layout.addWidget(self._quick_row('film', 'Default Format', None, self.qs_format_combo))
-
-        self.auto_convert_toggle = ToggleSwitch(checked=self.auto_convert)
-        self.auto_convert_toggle.toggled.connect(self._on_auto_convert_toggled)
-        layout.addWidget(self._quick_row('refresh-cw', 'Auto Convert', None, self.auto_convert_toggle))
-
-        self.multi_thread_toggle = ToggleSwitch(checked=self.multi_threading)
-        self.multi_thread_toggle.toggled.connect(self._on_multi_thread_toggled)
-        layout.addWidget(self._quick_row(
-            'layers', 'Multi-Threading', '(Faster downloads)', self.multi_thread_toggle))
+        engine_btn = QPushButton(' Engine && App Settings')
+        engine_btn.setObjectName('subtleLinkBtn')
+        engine_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_btn_icon(engine_btn, 'settings', 13, 'muted')
+        engine_btn.clicked.connect(lambda: self.switch_page('settings'))
+        layout.addWidget(engine_btn)
 
         return panel
+
+    def _update_session_stats(self):
+        if hasattr(self, 'stat_active_lbl'):
+            self.stat_active_lbl.setText(str(len(self.active_tasks)))
+        if hasattr(self, 'stat_completed_lbl'):
+            self.stat_completed_lbl.setText(str(len(self.completed_tasks)))
+        if hasattr(self, 'stat_history_lbl'):
+            self.stat_history_lbl.setText(str(len(self.history)))
+        if hasattr(self, 'stat_parallel_lbl'):
+            self.stat_parallel_lbl.setText(str(self.max_concurrent))
+
+    def _toggle_batch_mode(self, checked):
+        if checked:
+            single = self.url_input.text().strip()
+            if single and not self.batch_input.toPlainText().strip():
+                self.batch_input.setPlainText(single)
+                self.url_input.clear()
+            self.url_input.setVisible(False)
+            self.parse_btn.setVisible(False)
+            self.preview_card.setVisible(False)
+            self.batch_header_lbl.setVisible(True)
+            self.batch_input.setVisible(True)
+            self.batch_input.setFocus()
+            self.download_btn.setText('  Queue && Download All')
+        else:
+            lines = [u.strip() for u in self.batch_input.toPlainText().splitlines() if u.strip()]
+            if len(lines) == 1 and not self.url_input.text().strip():
+                self.url_input.setText(lines[0])
+                self.batch_input.clear()
+            self.batch_header_lbl.setVisible(False)
+            self.batch_input.setVisible(False)
+            self.url_input.setVisible(True)
+            self.parse_btn.setVisible(True)
+            self.url_input.setFocus()
+            self.download_btn.setText('  Download Now')
 
     def _select_home_tab(self, which):
         self.active_tab_btn.setChecked(which == 'active')
@@ -1798,7 +2665,7 @@ class VideoDownloader(QWidget):
             pixmap.loadFromData(info['thumbnail_data'])
         else:
             pixmap = make_placeholder_pixmap(150, 90)
-        self.preview_thumb.setPixmap(pixmap)
+        self.preview_thumb.setPixmap(_round_pixmap(pixmap, 150, 88, 10))
         self.preview_title.setText(info.get('title', 'Unknown title'))
         duration = int(info.get('duration') or 0)
         minutes, seconds = divmod(duration, 60)
@@ -1816,13 +2683,28 @@ class VideoDownloader(QWidget):
         QMessageBox.critical(self, 'Preview Error', f'Failed to fetch preview:\n{error}')
 
     def start_download_from_home(self):
+        fmt = self.default_format
+        quality = self.quality_combo.currentText()
+        audio = self.audio_combo.currentText()
+        subtitle = f"{fmt.split(' ')[0]} \u2022 {quality if fmt.startswith('MP4') else audio}"
+
+        if self.batch_toggle_btn.isChecked():
+            urls = [u.strip() for u in self.batch_input.toPlainText().splitlines() if u.strip()]
+            if not urls:
+                QMessageBox.warning(self, 'Input Needed', 'Please paste at least one video URL!')
+                return
+            for url in urls:
+                options = build_download_options(
+                    self.download_path, fmt, quality, audio,
+                    self.multi_threading, self.auto_convert)
+                self._queue_task(url, options, url, subtitle)
+            self.batch_input.clear()
+            return
+
         url = self.url_input.text().strip()
         if not url:
             QMessageBox.warning(self, 'Input Needed', 'Please paste a video URL first!')
             return
-        fmt = self.format_combo.currentText()
-        quality = self.quality_combo.currentText()
-        audio = self.audio_combo.currentText()
         options = build_download_options(
             self.download_path, fmt, quality, audio, self.multi_threading, self.auto_convert)
 
@@ -1834,7 +2716,6 @@ class VideoDownloader(QWidget):
                 thumb_pixmap = QPixmap()
                 thumb_pixmap.loadFromData(self.current_preview['thumbnail_data'])
 
-        subtitle = f"{fmt.split(' ')[0]} \u2022 {quality if fmt.startswith('MP4') else audio}"
         self._queue_task(url, options, title, subtitle, thumb_pixmap)
         self.url_input.clear()
         self.preview_card.setVisible(False)
@@ -1900,91 +2781,24 @@ class VideoDownloader(QWidget):
             self.tray_icon.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 4000)
 
     def refresh_active_list(self):
-        self._rebuild_list(self.home_active_layout, self.active_tasks, 'active',
-                            'No downloads yet.')
-        if hasattr(self, 'downloads_active_layout'):
-            self._rebuild_list(self.downloads_active_layout, self.active_tasks, 'active',
-                                'Nothing downloading right now. Add a URL above to get started.')
+        self._rebuild_list(
+            self.home_active_layout, self.active_tasks, 'active',
+            'No active downloads',
+            'Paste a video or playlist link above to start downloading.')
         self.active_tab_btn.setText(f'Active Downloads  ({len(self.active_tasks)})')
-        if hasattr(self, 'downloads_active_count_label'):
-            self.downloads_active_count_label.setText(f'Active Downloads  ({len(self.active_tasks)})')
+        self._update_session_stats()
 
     def refresh_completed_list(self):
-        self._rebuild_list(self.home_completed_layout, self.completed_tasks, 'completed',
-                            'Nothing completed this session.')
+        self._rebuild_list(
+            self.home_completed_layout, self.completed_tasks, 'completed',
+            'Nothing completed yet',
+            'Downloads finished during this session will appear here.')
         self.completed_tab_btn.setText(f'Completed  ({len(self.completed_tasks)})')
+        self._update_session_stats()
 
     def refresh_history_list(self):
         self._rebuild_history_list()
-
-    # ------------------------------------------------------------------
-    # Downloads page
-    # ------------------------------------------------------------------
-
-    def build_downloads_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(16)
-
-        header = QLabel('Downloads')
-        header.setObjectName('pageTitle')
-        layout.addWidget(header)
-        sub = QLabel('Queue multiple links at once and manage everything downloading right now.')
-        sub.setObjectName('muted')
-        layout.addWidget(sub)
-
-        batch_card = QFrame()
-        batch_card.setObjectName('card')
-        bc = QVBoxLayout(batch_card)
-        bc.setContentsMargins(16, 16, 16, 16)
-        bc.setSpacing(10)
-        bc_title = icon_text('plus', 'Add URLs to Queue', 15, 'accent1', 'panelTitle')
-        bc.addWidget(bc_title)
-        self.batch_input = QTextEdit()
-        self.batch_input.setPlaceholderText('Paste one or more video URLs, one per line...')
-        self.batch_input.setFixedHeight(80)
-        bc.addWidget(self.batch_input)
-
-        options_row = QHBoxLayout()
-        options_row.setSpacing(14)
-        self.dl_format_combo = self._labeled_combo(
-            options_row, 'Format', self.FORMAT_OPTIONS, self.default_format)
-        self.dl_quality_combo = self._labeled_combo(
-            options_row, 'Quality', self.QUALITY_OPTIONS, self.default_quality)
-        self.dl_audio_combo = self._labeled_combo(
-            options_row, 'Audio', self.AUDIO_OPTIONS, self.default_audio)
-        bc.addLayout(options_row)
-
-        add_btn = QPushButton('  Add to Queue && Start')
-        add_btn.setObjectName('primaryBtn')
-        set_btn_icon(add_btn, 'download', 15, '#ffffff')
-        add_btn.clicked.connect(self._start_batch_download)
-        bc.addWidget(add_btn)
-        layout.addWidget(batch_card)
-
-        self.downloads_active_count_label = QLabel(f'Active Downloads  ({len(self.active_tasks)})')
-        self.downloads_active_count_label.setObjectName('panelTitle')
-        layout.addWidget(self.downloads_active_count_label)
-        self.downloads_active_container, self.downloads_active_layout = self._make_list_container()
-        layout.addWidget(self.downloads_active_container, 1)
-
-        return page
-
-    def _start_batch_download(self):
-        urls = [u.strip() for u in self.batch_input.toPlainText().split('\n') if u.strip()]
-        if not urls:
-            QMessageBox.warning(self, 'Input Needed', 'Please paste at least one video URL!')
-            return
-        fmt = self.dl_format_combo.currentText()
-        quality = self.dl_quality_combo.currentText()
-        audio = self.dl_audio_combo.currentText()
-        subtitle = f"{fmt.split(' ')[0]} \u2022 {quality if fmt.startswith('MP4') else audio}"
-        for url in urls:
-            options = build_download_options(
-                self.download_path, fmt, quality, audio, self.multi_threading, self.auto_convert)
-            self._queue_task(url, options, url, subtitle)
-        self.batch_input.clear()
+        self._update_session_stats()
 
     # ------------------------------------------------------------------
     # History page
@@ -2026,10 +2840,10 @@ class VideoDownloader(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         if not self.history:
-            empty = QLabel('No downloads yet. Finished downloads will show up here.')
-            empty.setObjectName('muted')
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.insertWidget(0, empty)
+            layout.insertWidget(
+                0, self._make_empty_state(
+                    'history', 'No download history yet',
+                    'Finished downloads will automatically appear here.'))
             return
         for i, entry in enumerate(self.history):
             layout.insertWidget(i, self._make_history_row(entry))
@@ -2057,6 +2871,8 @@ class VideoDownloader(QWidget):
         h.addLayout(info, 1)
         open_btn = QPushButton()
         open_btn.setObjectName('iconBtn')
+        open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_btn.setToolTip('Open download folder')
         set_btn_icon(open_btn, 'folder-open', 15, 'text')
         path = entry.get('path') or os.path.expanduser('~')
         open_btn.clicked.connect(lambda checked=False, p=path: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
@@ -2106,6 +2922,10 @@ class VideoDownloader(QWidget):
         self.theme_buttons = {}
         for name in THEMES.keys():
             btn = QPushButton(name)
+            btn.setObjectName('themeBtn')
+            btn.setIcon(_color_dot_icon(THEMES[name]['accent1'], 10))
+            btn.setIconSize(QSize(10, 10))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setCheckable(True)
             btn.setChecked(name == self.theme_name)
             btn.clicked.connect(lambda checked, n=name: self.apply_theme(n))
@@ -2114,44 +2934,27 @@ class VideoDownloader(QWidget):
         ac.addLayout(theme_row)
         layout.addWidget(appearance_card)
 
-        # Downloads --------------------------------------------------------
+        # Download Engine --------------------------------------------------
         dl_card = QFrame()
         dl_card.setObjectName('card')
         dc = QVBoxLayout(dl_card)
         dc.setContentsMargins(18, 18, 18, 18)
         dc.setSpacing(14)
-        dc_title = icon_text('download', 'Downloads', 15, 'accent1', 'sectionTitle')
+        dc_title = icon_text('zap', 'Download Engine', 15, 'accent1', 'sectionTitle')
         dc.addWidget(dc_title)
 
-        folder_row = QHBoxLayout()
-        self.settings_path_field = QLineEdit(self.download_path)
-        self.settings_path_field.setReadOnly(True)
-        folder_row.addWidget(self.settings_path_field, 1)
-        browse_btn = QPushButton(' Browse')
-        set_btn_icon(browse_btn, 'folder-open', 14, 'text')
-        browse_btn.clicked.connect(self.select_folder)
-        folder_row.addWidget(browse_btn)
-        dc.addLayout(self._settings_field_row('Default Download Folder', folder_row))
-
-        combos_row = QHBoxLayout()
-        combos_row.setSpacing(14)
-        self.settings_format_combo = self._labeled_combo(
-            combos_row, 'Default Format', self.FORMAT_OPTIONS, self.default_format)
-        self.settings_quality_combo = self._labeled_combo(
-            combos_row, 'Default Quality', self.QUALITY_OPTIONS, self.default_quality)
-        self.settings_audio_combo = self._labeled_combo(
-            combos_row, 'Default Audio Bitrate', self.AUDIO_OPTIONS, self.default_audio)
-        self.settings_format_combo.currentTextChanged.connect(self._on_settings_format_changed)
-        self.settings_quality_combo.currentTextChanged.connect(self._on_settings_quality_changed)
-        self.settings_audio_combo.currentTextChanged.connect(self._on_settings_audio_changed)
-        dc.addLayout(combos_row)
+        engine_note = QLabel(
+            'Format, quality, and save folder are set directly on the Home screen '
+            'and remembered automatically.'
+        )
+        engine_note.setObjectName('muted')
+        engine_note.setWordWrap(True)
+        dc.addWidget(engine_note)
 
         concurrency_row = QHBoxLayout()
         concurrency_lbl = QLabel('Max Concurrent Downloads')
-        concurrency_lbl.setObjectName('muted')
-        self.concurrency_spin = QSpinBox()
-        self.concurrency_spin.setRange(1, 6)
-        self.concurrency_spin.setValue(self.max_concurrent)
+        concurrency_lbl.setStyleSheet('font-weight: 600; font-size: 13px;')
+        self.concurrency_spin = StepperControl(1, 6, self.max_concurrent)
         self.concurrency_spin.valueChanged.connect(self._on_concurrency_changed)
         concurrency_row.addWidget(concurrency_lbl)
         concurrency_row.addStretch()
@@ -2219,7 +3022,7 @@ class VideoDownloader(QWidget):
         retention_row = QHBoxLayout()
         retention_lbl = QLabel('Auto-clear History')
         retention_lbl.setObjectName('muted')
-        self.retention_combo = QComboBox()
+        self.retention_combo = ModernComboBox()
         self.retention_combo.addItems(['Never', 'After 7 days', 'After 30 days', 'After 90 days'])
         idx = self.retention_combo.findText(self.history_retention)
         if idx != -1:
@@ -2264,9 +3067,11 @@ class VideoDownloader(QWidget):
         version_wrap = QWidget()
         version_wrap.setLayout(version_row)
         abt.addWidget(version_wrap)
-        credit_lbl = QLabel('<a href="https://rizve.netlify.app/" style="color:#8b5cf6;">Visit creator\'s page</a>')
-        credit_lbl.setOpenExternalLinks(True)
-        abt.addWidget(credit_lbl)
+        self.credit_lbl = QLabel(
+            f'<a href="https://rizve.netlify.app/" style="color:{CURRENT_THEME["accent1"]};">'
+            'Visit creator\'s page</a>')
+        self.credit_lbl.setOpenExternalLinks(True)
+        abt.addWidget(self.credit_lbl)
         self.ytdlp_status_label = QLabel(f'yt-dlp v{yt_dlp.version.__version__}')
         self.ytdlp_status_label.setObjectName('muted')
         self.ytdlp_status_label.setWordWrap(True)
@@ -2289,7 +3094,7 @@ class VideoDownloader(QWidget):
         return page
 
     # ------------------------------------------------------------------
-    # Settings change handlers (kept in sync across Home / Downloads / Settings)
+    # Settings & Home change handlers (single source of truth)
     # ------------------------------------------------------------------
 
     def apply_theme(self, name):
@@ -2304,15 +3109,24 @@ class VideoDownloader(QWidget):
         if hasattr(self, 'theme_buttons'):
             for n, btn in self.theme_buttons.items():
                 btn.setChecked(n == name)
+        if hasattr(self, 'logo_title_lbl'):
+            self.logo_title_lbl.setText(
+                f'Wiz<span style="color:{CURRENT_THEME["accent1"]};">Vid</span>')
+        if hasattr(self, 'credit_lbl'):
+            self.credit_lbl.setText(
+                f'<a href="https://rizve.netlify.app/" style="color:{CURRENT_THEME["accent1"]};">'
+                'Visit creator\'s page</a>')
         self._refresh_icons()
 
     def _refresh_icons(self):
-        """Re-tint every icon widget after a theme change."""
+        """Re-tint every icon and custom-painted widget after a theme change."""
         for w in self.findChildren(QWidget):
             if w.property('wiz_icon'):
                 apply_widget_icon(w)
             elif w.property('wiz_logo'):
                 w.setPixmap(logo_pixmap(int(w.property('wiz_logo'))))
+            elif isinstance(w, (ToggleSwitch, ModernComboBox)):
+                w.update()
         if hasattr(self, 'home_active_layout'):
             self.refresh_active_list()
             self.refresh_completed_list()
@@ -2326,69 +3140,45 @@ class VideoDownloader(QWidget):
         if folder:
             self.download_path = folder
             self.settings.setValue('download_path', folder)
-            if hasattr(self, 'path_field'):
-                self.path_field.setText(folder)
-            if hasattr(self, 'settings_path_field'):
-                self.settings_path_field.setText(folder)
-            if hasattr(self, 'qs_folder_label'):
-                self.qs_folder_label.setText(self._short_path(folder))
+            if hasattr(self, 'path_btn'):
+                self.path_btn.setText(f' {self._short_path(folder)}')
+                self.path_btn.setToolTip(folder)
 
     def _on_settings_format_changed(self, text):
         self.default_format = text
         self.settings.setValue('default_format', text)
-        short = 'MP4' if text.startswith('MP4') else 'MP3'
-        for combo_name in ('format_combo', 'dl_format_combo', 'settings_format_combo'):
-            combo = getattr(self, combo_name, None)
-            if combo and combo.currentText() != text:
-                idx = combo.findText(text)
-                if idx != -1:
-                    combo.setCurrentIndex(idx)
-        if hasattr(self, 'qs_format_combo') and self.qs_format_combo.currentText() != short:
-            self.qs_format_combo.setCurrentText(short)
-
-    def _on_quick_format_changed(self, text):
-        full = self.FORMAT_OPTIONS[0] if text == 'MP4' else self.FORMAT_OPTIONS[1]
-        self._on_settings_format_changed(full)
+        is_video = text.startswith('MP4')
+        if hasattr(self, 'video_mode_btn') and self.video_mode_btn.isChecked() != is_video:
+            self.video_mode_btn.setChecked(is_video)
+        if hasattr(self, 'audio_mode_btn') and self.audio_mode_btn.isChecked() == is_video:
+            self.audio_mode_btn.setChecked(not is_video)
+        if hasattr(self, 'home_quality_label'):
+            self.home_quality_label.setText('Quality' if is_video else 'Audio Bitrate')
+        if hasattr(self, 'quality_combo'):
+            self.quality_combo.setVisible(is_video)
+        if hasattr(self, 'audio_combo'):
+            self.audio_combo.setVisible(not is_video)
 
     def _on_settings_quality_changed(self, text):
         self.default_quality = text
         self.settings.setValue('default_quality', text)
-        for combo_name in ('quality_combo', 'dl_quality_combo', 'settings_quality_combo'):
-            combo = getattr(self, combo_name, None)
-            if combo and combo.currentText() != text:
-                idx = combo.findText(text)
-                if idx != -1:
-                    combo.setCurrentIndex(idx)
 
     def _on_settings_audio_changed(self, text):
         self.default_audio = text
         self.settings.setValue('default_audio', text)
-        for combo_name in ('audio_combo', 'dl_audio_combo', 'settings_audio_combo'):
-            combo = getattr(self, combo_name, None)
-            if combo and combo.currentText() != text:
-                idx = combo.findText(text)
-                if idx != -1:
-                    combo.setCurrentIndex(idx)
 
     def _on_auto_convert_toggled(self, checked):
         self.auto_convert = checked
         self.settings.setValue('auto_convert', checked)
-        for name in ('auto_convert_toggle', 'settings_auto_convert_toggle'):
-            w = getattr(self, name, None)
-            if w and w.isChecked() != checked:
-                w.setChecked(checked)
 
     def _on_multi_thread_toggled(self, checked):
         self.multi_threading = checked
         self.settings.setValue('multi_threading', checked)
-        for name in ('multi_thread_toggle', 'settings_multi_thread_toggle'):
-            w = getattr(self, name, None)
-            if w and w.isChecked() != checked:
-                w.setChecked(checked)
 
     def _on_concurrency_changed(self, value):
         self.max_concurrent = value
         self.settings.setValue('max_concurrent', value)
+        self._update_session_stats()
         self._drain_pending()
 
     def _on_notify_toggled(self, checked):
