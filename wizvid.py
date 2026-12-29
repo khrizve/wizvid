@@ -737,7 +737,7 @@ def build_stylesheet(t):
             padding: 7px 32px 7px 12px;
             color: {t['text']};
             min-height: 22px;
-            min-width: 120px;
+            min-width: 96px;
             font-weight: 500;
         }}
         QComboBox:hover {{
@@ -888,7 +888,7 @@ def build_stylesheet(t):
             background: transparent;
             border: 1px solid transparent;
             border-radius: 7px;
-            padding: 5px 12px;
+            padding: 5px 9px;
             color: {t['muted']};
             font-size: 12px;
             font-weight: 600;
@@ -1120,6 +1120,7 @@ def build_stylesheet(t):
 
 ICONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'icons')
 APP_ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'wizvid.svg')
+APP_VERSION = '1.0'
 _icon_cache = {}
 CURRENT_THEME = THEMES['Fantasy Purple']
 
@@ -1310,6 +1311,17 @@ class ModernComboBox(QComboBox):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(38)
+        self.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(6)
+
+    def showPopup(self):
+        fm = self.fontMetrics()
+        longest = max(
+            (fm.horizontalAdvance(self.itemText(i)) for i in range(self.count())),
+            default=0)
+        self.view().setMinimumWidth(max(self.width(), longest + 36))
+        super().showPopup()
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -1328,6 +1340,36 @@ class ModernComboBox(QComboBox):
         path.lineTo(cx + 4.0, cy - 2.0)
         painter.drawPath(path)
         painter.end()
+
+
+class ElidedPathButton(QPushButton):
+    """Folder-picker pill that elides its path dynamically so narrow windows never clip."""
+
+    def __init__(self, path='', parent=None):
+        super().__init__(parent)
+        self._full_path = ''
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(110)
+        self.setFixedHeight(38)
+        self.setFullPath(path)
+
+    def minimumSizeHint(self):
+        return QSize(110, 38)
+
+    def setFullPath(self, path):
+        self._full_path = path or ''
+        self.setToolTip(self._full_path)
+        self._update_elided_text()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_elided_text()
+
+    def _update_elided_text(self):
+        avail = max(48, self.width() - 44)
+        elided = self.fontMetrics().elidedText(
+            self._full_path, Qt.TextElideMode.ElideMiddle, avail)
+        self.setText(f' {elided}')
 
 
 class StepperControl(QFrame):
@@ -2173,7 +2215,7 @@ class VideoDownloader(QWidget):
         layout.addSpacing(4)
         ver_row = QHBoxLayout()
         ver_row.addStretch()
-        version = QLabel('v2.0')
+        version = QLabel(f'v{APP_VERSION}')
         version.setObjectName('versionPill')
         ver_row.addWidget(version)
         ver_row.addStretch()
@@ -2373,6 +2415,13 @@ class VideoDownloader(QWidget):
         pc_text.addWidget(self.preview_meta)
         pc_text.addWidget(self.preview_desc)
         pc_layout.addLayout(pc_text, 1)
+        self.preview_close_btn = QPushButton()
+        self.preview_close_btn.setObjectName('iconBtn')
+        self.preview_close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_close_btn.setToolTip('Dismiss preview')
+        set_btn_icon(self.preview_close_btn, 'x', 13, 'muted')
+        self.preview_close_btn.clicked.connect(self._dismiss_preview)
+        pc_layout.addWidget(self.preview_close_btn, 0, Qt.AlignmentFlag.AlignTop)
         hc.addWidget(self.preview_card)
 
         # Compact single-row controls: Format segment | Quality/Bitrate | Save to
@@ -2438,12 +2487,10 @@ class VideoDownloader(QWidget):
         save_lbl = QLabel('Save to')
         save_lbl.setObjectName('fieldLabel')
         save_col.addWidget(save_lbl)
-        self.path_btn = QPushButton(f' {self._short_path(self.download_path)}')
+        self.path_btn = ElidedPathButton(self.download_path)
         self.path_btn.setObjectName('folderPill')
-        self.path_btn.setFixedHeight(38)
         set_btn_icon(self.path_btn, 'folder-open', 14, 'muted')
         self.path_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.path_btn.setToolTip(self.download_path)
         self.path_btn.clicked.connect(self.select_folder)
         save_col.addWidget(self.path_btn)
         controls_row.addLayout(save_col, 1)
@@ -2683,6 +2730,10 @@ class VideoDownloader(QWidget):
         self.preview_thread.finished.connect(self.preview_worker.deleteLater)
         self.preview_thread.finished.connect(self.preview_thread.deleteLater)
         self.preview_thread.start()
+
+    def _dismiss_preview(self):
+        self.current_preview = None
+        self.preview_card.setVisible(False)
 
     def _on_preview_ready(self, info):
         self.parse_btn.setEnabled(True)
@@ -3047,19 +3098,16 @@ class VideoDownloader(QWidget):
             'Keep Download History', 'Save a record of everything you download',
             self.keep_history_toggle))
 
-        retention_row = QHBoxLayout()
-        retention_lbl = QLabel('Auto-clear History')
-        retention_lbl.setObjectName('muted')
         self.retention_combo = ModernComboBox()
+        self.retention_combo.setMinimumWidth(145)
         self.retention_combo.addItems(['Never', 'After 7 days', 'After 30 days', 'After 90 days'])
         idx = self.retention_combo.findText(self.history_retention)
         if idx != -1:
             self.retention_combo.setCurrentIndex(idx)
         self.retention_combo.currentTextChanged.connect(self._on_retention_changed)
-        retention_row.addWidget(retention_lbl)
-        retention_row.addStretch()
-        retention_row.addWidget(self.retention_combo)
-        hc.addLayout(retention_row)
+        hc.addLayout(self._toggle_row(
+            'Auto-clear History', 'Automatically remove old entries from download history',
+            self.retention_combo))
 
         clear_hist_btn = QPushButton(' Clear History Now')
         clear_hist_btn.setObjectName('dangerBtn')
@@ -3079,7 +3127,7 @@ class VideoDownloader(QWidget):
         abt.addWidget(abt_title)
         version_row = QHBoxLayout()
         version_row.setSpacing(4)
-        version_lbl = QLabel('WizVid v2.0 — Made with')
+        version_lbl = QLabel(f'WizVid v{APP_VERSION} — Made with')
         version_lbl.setObjectName('muted')
         version_row.addWidget(version_lbl)
         heart_lbl = QLabel()
@@ -3169,8 +3217,7 @@ class VideoDownloader(QWidget):
             self.download_path = folder
             self.settings.setValue('download_path', folder)
             if hasattr(self, 'path_btn'):
-                self.path_btn.setText(f' {self._short_path(folder)}')
-                self.path_btn.setToolTip(folder)
+                self.path_btn.setFullPath(folder)
 
     def _on_settings_format_changed(self, text):
         self.default_format = text
