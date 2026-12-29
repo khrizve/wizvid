@@ -368,7 +368,14 @@ class DownloadWorker(QObject):
             if self._is_paused:
                 self._wait_while_paused()
                 self._raise_if_cancelled()
-            self.phase_signal.emit('Converting...')
+            pp = str(d.get('postprocessor') or '')
+            if 'Merger' in pp:
+                phase = 'Merging'
+            elif 'ExtractAudio' in pp or 'VideoConvertor' in pp:
+                phase = 'Converting'
+            else:
+                phase = 'Processing'
+            self.phase_signal.emit(phase)
         elif d.get('status') == 'finished':
             self.phase_signal.emit('Downloading')
 
@@ -418,6 +425,41 @@ ANSI_RE = re.compile('\x1B(?:[@-Z\\\\-_]|\\[[0-?]*[ -/]*[@-~])')
 
 def strip_ansi(text):
     return ANSI_RE.sub('', text or '')
+
+
+def _format_bytes(num_bytes):
+    """Format a byte count cleanly (e.g. '92.4 MB', '1.24 GB')."""
+    try:
+        val = float(num_bytes)
+    except (TypeError, ValueError):
+        return ''
+    if val <= 0:
+        return ''
+    if val < 1024:
+        return f'{int(val)} B'
+    for unit in ('KB', 'MB'):
+        val /= 1024.0
+        if val < 1024.0:
+            return f'{val:.1f} {unit}'
+    val /= 1024.0
+    return f'{val:.2f} GB'
+
+
+def _format_eta(seconds):
+    """Format ETA seconds concisely (e.g. '18s left', '2m 14s left')."""
+    try:
+        sec = int(round(float(seconds)))
+    except (TypeError, ValueError):
+        return ''
+    if sec < 0:
+        return ''
+    if sec < 60:
+        return f'{sec}s left'
+    mins, secs = divmod(sec, 60)
+    if mins < 60:
+        return f'{mins}m {secs:02d}s left'
+    hrs, mins = divmod(mins, 60)
+    return f'{hrs}h {mins:02d}m left'
 
 
 def build_download_options(download_path, fmt, quality, audio, multi_threading=True, auto_convert=True):
@@ -481,6 +523,8 @@ class DownloadTask(QObject):
         self.save_path = save_path
         self.percent = 0.0
         self.speed = ''
+        self.eta = ''
+        self.size_text = ''
         self.status = 'Queued'
         self.started = False
         self.thread = None
@@ -514,7 +558,7 @@ class DownloadTask(QObject):
         self.thread.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
 
-        self._set_status('Downloading')
+        self._set_status('Fetching')
         self.thread.start()
 
     def _set_status(self, status):
@@ -527,19 +571,83 @@ class DownloadTask(QObject):
         self.status = status
         self.status_changed.emit(status)
 
+    @staticmethod
+    def _clean_metric(val):
+        s = strip_ansi(str(val or '')).strip()
+        if not s or s.lower() in ('n/a', 'unknown', 'unknown b/s', 'none', 'null'):
+            return ''
+        return s
+
+    def telemetry_text(self):
+        st = self.status
+        if st == 'Queued':
+            return 'Waiting in queue…'
+        if st == 'Fetching':
+            return 'Resolving media streams…'
+        if st == 'Merging':
+            return 'Merging video & audio streams…'
+        if st == 'Converting':
+            return 'Converting media with ffmpeg…'
+        if st == 'Processing':
+            return 'Finalizing file…'
+        if st == 'Paused':
+            parts = [p for p in ('Paused', self.size_text) if p]
+            return '  •  '.join(parts)
+        parts = [p for p in (self.speed, self.eta, self.size_text) if p]
+        return '  •  '.join(parts) if parts else 'Starting…'
+
     def _on_progress(self, d):
         if d.get('status') == 'downloading':
-            if self.status == 'Converting...':
+            if self.status in ('Queued', 'Fetching', 'Merging', 'Converting', 'Processing', 'Converting...'):
                 self._set_status('Downloading')
-            percent_str = strip_ansi(d.get('_percent_str', '0.0%'))
-            try:
-                percent = float(percent_str.replace('%', '').strip())
-            except ValueError:
-                percent = self.percent
-            speed = strip_ansi(d.get('_speed_str', 'N/A'))
+            dl_bytes = d.get('downloaded_bytes')
+            tot_bytes = d.get('total_bytes') or d.get('total_bytes_estimate')
+            percent = None
+            if dl_bytes is not None and tot_bytes:
+                try:
+                    percent = (float(dl_bytes) / float(tot_bytes)) * 100.0
+                except (TypeError, ValueError, ZeroDivisionError):
+                    percent = None
+            if percent is None:
+                percent_str = strip_ansi(d.get('_percent_str', '')).replace('%', '').strip()
+                try:
+                    percent = float(percent_str)
+                except ValueError:
+                    percent = self.percent
+            percent = max(0.0, min(100.0, percent))
+
+            spd_num = d.get('speed')
+            spd_fmt = _format_bytes(spd_num) if spd_num is not None else ''
+            if spd_fmt:
+                speed = f'{spd_fmt}/s'
+            else:
+                speed = self._clean_metric(d.get('_speed_str', ''))
+
+            eta_num = d.get('eta')
+            eta_fmt = _format_eta(eta_num) if eta_num is not None else ''
+            if eta_fmt:
+                eta = eta_fmt
+            else:
+                raw_eta = self._clean_metric(d.get('_eta_str', ''))
+                eta = f'{raw_eta} left' if raw_eta else ''
+
+            dl_fmt = _format_bytes(dl_bytes) if dl_bytes is not None else ''
+            tot_fmt = _format_bytes(tot_bytes) if tot_bytes is not None else ''
+            if dl_fmt and tot_fmt:
+                size_text = f'{dl_fmt} / {tot_fmt}'
+            elif dl_fmt:
+                size_text = dl_fmt
+            else:
+                size_text = self._clean_metric(d.get('_total_bytes_str', '') or d.get('_total_bytes_estimate_str', ''))
+
             self.percent = percent
-            self.speed = speed
-            self.progress_changed.emit(percent, speed)
+            if speed:
+                self.speed = speed
+            if eta:
+                self.eta = eta
+            if size_text:
+                self.size_text = size_text
+            self.progress_changed.emit(percent, self.speed)
 
     def _on_finished(self, is_playlist):
         if self.status in TERMINAL_STATUSES:
@@ -1120,7 +1228,7 @@ def build_stylesheet(t):
 
 ICONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'icons')
 APP_ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'wizvid.svg')
-APP_VERSION = '1.0'
+APP_VERSION = '2.0'
 _icon_cache = {}
 CURRENT_THEME = THEMES['Fantasy Purple']
 
@@ -1521,6 +1629,148 @@ class ToggleSwitch(QAbstractButton):
 
 
 # ---------------------------------------------------------------------------
+# Animated "Arcane Energy" progress bar
+# ---------------------------------------------------------------------------
+
+INDETERMINATE_PHASES = ('Fetching', 'Merging', 'Converting', 'Processing', 'Converting...')
+
+
+def _is_animated_phase(status):
+    return status in ('Downloading', *INDETERMINATE_PHASES) or str(status).startswith('Playlist:')
+
+
+class ArcaneProgressBar(QWidget):
+    """Custom-painted progress bar with subtle arcane shimmer and phase states."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(9)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._target = 0.0
+        self._display = 0.0
+        self._phase = 'Queued'
+        self._shimmer = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._tick)
+
+    def set_progress(self, percent, immediate=False):
+        val = max(0.0, min(100.0, float(percent)))
+        self._target = val
+        if immediate or not _is_animated_phase(self._phase):
+            self._display = val
+        self.update()
+
+    def set_phase(self, status):
+        self._phase = status or 'Queued'
+        self._sync_timer()
+        self.update()
+
+    def _sync_timer(self):
+        should_run = self.isVisible() and _is_animated_phase(self._phase)
+        if should_run and not self._timer.isActive():
+            self._timer.start()
+        elif not should_run and self._timer.isActive():
+            self._timer.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_timer()
+
+    def hideEvent(self, event):
+        if self._timer.isActive():
+            self._timer.stop()
+        super().hideEvent(event)
+
+    def _tick(self):
+        self._shimmer = (self._shimmer + 0.024) % 1.0
+        diff = self._target - self._display
+        if abs(diff) > 0.15:
+            self._display += diff * 0.22
+        else:
+            self._display = self._target
+        self.update()
+
+    def paintEvent(self, event):
+        w = float(self.width())
+        h = float(self.height())
+        if w <= 2 or h <= 2:
+            return
+        radius = h / 2.0
+        track_rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # Rounded track + subtle glass border
+        track_path = QPainterPath()
+        track_path.addRoundedRect(track_rect, radius, radius)
+        painter.fillPath(track_path, QColor(_resolve_color('input_bg')))
+        painter.setPen(QPen(QColor(255, 255, 255, 20), 1.0))
+        painter.drawPath(track_path)
+
+        painter.setClipPath(track_path)
+        st = self._phase
+
+        if st in INDETERMINATE_PHASES:
+            pulse_w = max(48.0, w * 0.34)
+            px = -pulse_w + (w + pulse_w) * self._shimmer
+            pulse_rect = QRectF(px, 0.0, pulse_w, h)
+            grad = QLinearGradient(px, 0.0, px + pulse_w, 0.0)
+            c_acc = QColor(_resolve_color('accent1'))
+            c_sky = QColor('#38bdf8')
+            grad.setColorAt(0.0, QColor(c_sky.red(), c_sky.green(), c_sky.blue(), 0))
+            grad.setColorAt(0.35, QColor(c_sky.red(), c_sky.green(), c_sky.blue(), 220))
+            grad.setColorAt(0.68, QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 235))
+            grad.setColorAt(1.0, QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 0))
+            painter.fillRect(pulse_rect, QBrush(grad))
+        elif st != 'Queued' and self._display > 0.0:
+            fill_w = max(h, w * (self._display / 100.0))
+            fill_rect = QRectF(0.0, 0.0, min(w, fill_w), h)
+            fill_path = QPainterPath()
+            fill_path.addRoundedRect(fill_rect, radius, radius)
+
+            if st == 'Paused':
+                grad = QLinearGradient(0.0, 0.0, fill_rect.width(), 0.0)
+                grad.setColorAt(0.0, QColor('#f59e0b'))
+                grad.setColorAt(1.0, QColor('#d97706'))
+                painter.fillPath(fill_path, QBrush(grad))
+            elif st == 'Completed':
+                grad = QLinearGradient(0.0, 0.0, fill_rect.width(), 0.0)
+                grad.setColorAt(0.0, QColor('#22c55e'))
+                grad.setColorAt(1.0, QColor('#10b981'))
+                painter.fillPath(fill_path, QBrush(grad))
+            elif st in ('Failed', 'Cancelled'):
+                painter.fillPath(fill_path, QColor(_resolve_color('danger')))
+            else:
+                grad = QLinearGradient(0.0, 0.0, fill_rect.width(), 0.0)
+                grad.setColorAt(0.0, QColor(_resolve_color('accent1')))
+                grad.setColorAt(1.0, QColor(_resolve_color('accent2')))
+                painter.fillPath(fill_path, QBrush(grad))
+
+                # Subtle arcane shimmer sweep across filled bar
+                fw = fill_rect.width()
+                band_w = max(28.0, min(90.0, fw * 0.42))
+                sx = -band_w + (fw + band_w) * self._shimmer
+                shimmer = QLinearGradient(sx, 0.0, sx + band_w, 0.0)
+                shimmer.setColorAt(0.0, QColor(255, 255, 255, 0))
+                shimmer.setColorAt(0.5, QColor(255, 255, 255, 110))
+                shimmer.setColorAt(1.0, QColor(255, 255, 255, 0))
+                painter.setClipPath(fill_path)
+                painter.fillRect(QRectF(sx, 0.0, band_w, h), QBrush(shimmer))
+
+                # Crisp leading-edge highlight
+                if fw < w - 2.0:
+                    tip_x = max(0.0, fw - 10.0)
+                    tip = QLinearGradient(tip_x, 0.0, fw, 0.0)
+                    tip.setColorAt(0.0, QColor(255, 255, 255, 0))
+                    tip.setColorAt(1.0, QColor(255, 255, 255, 155))
+                    painter.fillRect(QRectF(tip_x, 0.0, 10.0, h), QBrush(tip))
+
+        painter.end()
+
+
+# ---------------------------------------------------------------------------
 # A single row in an Active / Completed / History list
 # ---------------------------------------------------------------------------
 
@@ -1545,50 +1795,59 @@ class DownloadItemWidget(QFrame):
         layout.addWidget(self.thumb)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(4)
+        info_col.setSpacing(5)
         self.title_lbl = QLabel(task.title)
         self.title_lbl.setObjectName('itemTitle')
         self.title_lbl.setWordWrap(True)
         info_col.addWidget(self.title_lbl)
+
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(0, 0, 0, 0)
+        meta_row.setSpacing(8)
+        if mode == 'active':
+            self.phase_pill = QLabel()
+            self.phase_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            meta_row.addWidget(self.phase_pill)
         self.meta_lbl = QLabel(task.subtitle)
         self.meta_lbl.setObjectName('itemMeta')
-        info_col.addWidget(self.meta_lbl)
+        meta_row.addWidget(self.meta_lbl)
+        meta_row.addStretch()
+        info_col.addLayout(meta_row)
 
         if mode == 'active':
-            self.progress = QProgressBar()
-            self.progress.setRange(0, 100)
-            self.progress.setValue(int(task.percent))
-            self.progress.setTextVisible(False)
+            self.progress = ArcaneProgressBar()
             info_col.addWidget(self.progress)
+            self.telemetry_lbl = QLabel(task.telemetry_text())
+            self.telemetry_lbl.setObjectName('itemMeta')
+            info_col.addWidget(self.telemetry_lbl)
         layout.addLayout(info_col, 1)
 
         right_col = QVBoxLayout()
-        right_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        right_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        right_col.setSpacing(8)
 
         if mode == 'active':
-            paused = task.status == 'Paused'
-            self.percent_lbl = QLabel(f'{int(task.percent)}%')
-            self.percent_lbl.setObjectName('itemMeta')
+            self.percent_lbl = QLabel()
             self.percent_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
-            self.speed_lbl = QLabel('Paused' if paused else (task.speed or task.status))
-            self.speed_lbl.setObjectName('itemMeta')
-            self.speed_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
             right_col.addWidget(self.percent_lbl)
-            right_col.addWidget(self.speed_lbl)
 
             btn_row = QHBoxLayout()
+            btn_row.setSpacing(6)
             self.pause_btn = QPushButton()
             self.pause_btn.setObjectName('iconBtn')
-            set_btn_icon(self.pause_btn, 'play' if paused else 'pause', 14, 'text')
-            self.pause_btn.setEnabled(task.status != 'Queued')
+            self.pause_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.pause_btn.clicked.connect(self._toggle_pause)
             self.cancel_btn = QPushButton()
             self.cancel_btn.setObjectName('iconBtn')
+            self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             set_btn_icon(self.cancel_btn, 'x', 14, 'text')
             self.cancel_btn.clicked.connect(self.task.cancel)
             btn_row.addWidget(self.pause_btn)
             btn_row.addWidget(self.cancel_btn)
             right_col.addLayout(btn_row)
+
+            self.progress.set_progress(task.percent, immediate=True)
+            self._apply_phase_style(task.status)
 
             task.progress_changed.connect(self._on_progress)
             task.status_changed.connect(self._on_status)
@@ -1607,6 +1866,57 @@ class DownloadItemWidget(QFrame):
 
         layout.addLayout(right_col)
 
+    def _apply_phase_style(self, status):
+        st = status or 'Queued'
+        if st == 'Paused':
+            pill_txt = 'Paused'
+            fg, bg, bd = '#fbbf24', 'rgba(245, 158, 11, 0.16)', 'rgba(245, 158, 11, 0.42)'
+            pct_color = '#fbbf24'
+        elif st in INDETERMINATE_PHASES:
+            pill_txt = st.rstrip('.')
+            fg, bg, bd = '#7dd3fc', 'rgba(56, 189, 248, 0.15)', 'rgba(56, 189, 248, 0.40)'
+            pct_color = '#38bdf8'
+        elif st == 'Queued':
+            pill_txt = 'Queued'
+            fg = _resolve_color('muted')
+            bg = 'rgba(255, 255, 255, 0.06)'
+            bd = 'rgba(255, 255, 255, 0.14)'
+            pct_color = fg
+        elif st == 'Completed':
+            pill_txt = 'Completed'
+            fg, bg, bd = '#4ade80', 'rgba(34, 197, 94, 0.16)', 'rgba(34, 197, 94, 0.40)'
+            pct_color = '#4ade80'
+        elif st in ('Failed', 'Cancelled'):
+            pill_txt = st
+            fg = _resolve_color('danger')
+            bg = _resolve_color('danger_soft')
+            bd = fg
+            pct_color = fg
+        else:
+            pill_txt = 'Playlist' if st.startswith('Playlist:') else 'Downloading'
+            fg = _resolve_color('accent1')
+            bg = _resolve_color('accent_soft')
+            bd = _resolve_color('accent_border')
+            pct_color = fg
+
+        self.phase_pill.setText(pill_txt)
+        self.phase_pill.setStyleSheet(
+            f'color: {fg}; background-color: {bg}; border: 1px solid {bd};'
+            f' border-radius: 7px; padding: 1px 7px; font-size: 10px; font-weight: 700;'
+        )
+        pct_text = '…' if (st == 'Fetching' and self.task.percent <= 0) else f'{int(self.task.percent)}%'
+        self.percent_lbl.setText(pct_text)
+        self.percent_lbl.setStyleSheet(
+            f'color: {pct_color}; font-size: 13px; font-weight: 800;'
+        )
+        self.progress.set_phase(st)
+        self.telemetry_lbl.setText(self.task.telemetry_text())
+        self.pause_btn.setEnabled(st not in ('Queued', *TERMINAL_STATUSES))
+        if st == 'Paused':
+            set_btn_icon(self.pause_btn, 'play', 14, 'text')
+        else:
+            set_btn_icon(self.pause_btn, 'pause', 14, 'text')
+
     def _toggle_pause(self):
         if self.task.status == 'Queued' or self.task.status in TERMINAL_STATUSES:
             return
@@ -1616,26 +1926,15 @@ class DownloadItemWidget(QFrame):
             self.task.pause()
 
     def _on_progress(self, percent, speed):
-        self.progress.setValue(int(percent))
-        self.percent_lbl.setText(f'{int(percent)}%')
-        if speed:
-            self.speed_lbl.setText(speed)
+        self.progress.set_progress(percent)
+        if self.task.status == 'Fetching' and percent <= 0:
+            self.percent_lbl.setText('…')
+        else:
+            self.percent_lbl.setText(f'{int(percent)}%')
+        self.telemetry_lbl.setText(self.task.telemetry_text())
 
     def _on_status(self, status):
-        if status == 'Queued':
-            self.pause_btn.setEnabled(False)
-            self.speed_lbl.setText('Queued')
-            return
-        self.pause_btn.setEnabled(status not in TERMINAL_STATUSES)
-        if status == 'Paused':
-            set_btn_icon(self.pause_btn, 'play', 14, 'text')
-            self.speed_lbl.setText('Paused')
-        else:
-            set_btn_icon(self.pause_btn, 'pause', 14, 'text')
-            if status == 'Downloading':
-                self.speed_lbl.setText(self.task.speed or 'Starting…')
-            else:
-                self.speed_lbl.setText(status)
+        self._apply_phase_style(status)
 
     def _open_folder(self):
         path = self.task.save_path or os.path.expanduser('~')
@@ -3201,7 +3500,7 @@ class VideoDownloader(QWidget):
                 apply_widget_icon(w)
             elif w.property('wiz_logo'):
                 w.setPixmap(logo_pixmap(int(w.property('wiz_logo'))))
-            elif isinstance(w, (ToggleSwitch, ModernComboBox)):
+            elif isinstance(w, (ToggleSwitch, ModernComboBox, ArcaneProgressBar)):
                 w.update()
         if hasattr(self, 'home_active_layout'):
             self.refresh_active_list()
