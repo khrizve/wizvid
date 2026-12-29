@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 import subprocess
 import platform
 import tempfile
+import threading
+import hashlib
 
 from yt_dlp.utils import DownloadCancelled
 
@@ -27,7 +29,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import (
     QPixmap, QDesktopServices, QPainter, QPainterPath, QColor, QBrush, QIcon,
-    QPen, QLinearGradient,
+    QPen, QLinearGradient, QImage,
 )
 from PyQt6.QtSvg import QSvgRenderer
 
@@ -293,12 +295,101 @@ class FfmpegSetupWorker(QObject):
 # Download worker (runs one URL/playlist download in a background thread)
 # ---------------------------------------------------------------------------
 
+THUMBS_CACHE_DIR = os.path.join(
+    os.path.expanduser('~'), '.local', 'share', 'wizvid', 'thumbs')
+
+
+def _extract_thumbnail_url(info):
+    """Pick the best thumbnail URL from a yt-dlp video or playlist info dict."""
+    if not isinstance(info, dict):
+        return ''
+    url = info.get('thumbnail') or ''
+    if not url and info.get('thumbnails'):
+        for item in reversed(info['thumbnails']):
+            if isinstance(item, dict) and item.get('url'):
+                url = item['url']
+                break
+    if not url and isinstance(info.get('entries'), list) and info['entries']:
+        first = info['entries'][0] or {}
+        url = _extract_thumbnail_url(first)
+    return url
+
+
+def _fetch_thumbnail_bytes(url, timeout=8):
+    """Fetch raw thumbnail image bytes without raising."""
+    if not url:
+        return None
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except Exception:
+        return None
+
+
+def _save_playlist_folder_cover(data, playlist_dir):
+    """Save folder.jpg inside a playlist folder (thread-safe via QImage)."""
+    if not data or not playlist_dir:
+        return ''
+    try:
+        img = QImage.fromData(data)
+        if img.isNull():
+            return ''
+        os.makedirs(playlist_dir, exist_ok=True)
+        out = os.path.join(playlist_dir, 'folder.jpg')
+        if img.save(out, 'JPG', 90):
+            return out
+    except Exception:
+        pass
+    return ''
+
+
+def _save_cached_thumb(pixmap):
+    """Save a compact 112x112 cover-cropped JPEG for History rows."""
+    if pixmap is None or pixmap.isNull():
+        return ''
+    try:
+        os.makedirs(THUMBS_CACHE_DIR, exist_ok=True)
+        img = pixmap.toImage() if isinstance(pixmap, QPixmap) else pixmap
+        if img.isNull():
+            return ''
+        scaled = img.scaled(
+            112, 112,
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation)
+        x = max(0, (scaled.width() - 112) // 2)
+        y = max(0, (scaled.height() - 112) // 2)
+        cropped = scaled.copy(x, y, 112, 112)
+        digest = hashlib.sha1(f'{time.time_ns()}-{os.getpid()}'.encode('utf-8')).hexdigest()[:16]
+        out = os.path.join(THUMBS_CACHE_DIR, f'{digest}.jpg')
+        if cropped.save(out, 'JPG', 85):
+            return out
+    except Exception:
+        pass
+    return ''
+
+
+def _cleanup_cached_thumb(path):
+    """Delete a cached History thumbnail safely (only inside THUMBS_CACHE_DIR)."""
+    if not path:
+        return
+    try:
+        abs_p = os.path.abspath(path)
+        abs_dir = os.path.abspath(THUMBS_CACHE_DIR)
+        if os.path.commonpath([abs_p, abs_dir]) == abs_dir and os.path.isfile(abs_p):
+            os.remove(abs_p)
+    except Exception:
+        pass
+
+
 class DownloadWorker(QObject):
     progress_signal = pyqtSignal(dict)
     phase_signal = pyqtSignal(str)
     finished_signal = pyqtSignal(bool)
     error_signal = pyqtSignal(str)
     playlist_name_signal = pyqtSignal(str)
+    thumbnail_signal = pyqtSignal(bytes)
+    title_signal = pyqtSignal(str)
     paused_signal = pyqtSignal()
     resumed_signal = pyqtSignal()
     cancelled_signal = pyqtSignal()
@@ -308,9 +399,23 @@ class DownloadWorker(QObject):
         self.urls = urls
         self.options = options
         self.is_playlist = False
+        self._playlist_title = ''
+        self._last_vid_id = None
         self._is_paused = False
         self._is_cancelled = False
         self.ydl_instance = None
+
+    def _emit_thumb_async(self, url):
+        if not url:
+            return
+        def _worker():
+            data = _fetch_thumbnail_bytes(url)
+            if data and not self._is_cancelled:
+                try:
+                    self.thumbnail_signal.emit(data)
+                except RuntimeError:
+                    pass
+        threading.Thread(target=_worker, daemon=True).start()
 
     def run(self):
         try:
@@ -325,16 +430,35 @@ class DownloadWorker(QObject):
                     playlist_title = info.get('title')
                     if playlist_title:
                         self.is_playlist = True
+                        self._playlist_title = playlist_title
                         self.playlist_name_signal.emit(playlist_title)
+                        self.title_signal.emit(playlist_title)
                         safe_playlist_name = re.sub(r'[\\/:*?"<>|]', '', playlist_title)
                         base_path = self.options['outtmpl']
                         original_download_dir = os.path.dirname(base_path)
                         if not original_download_dir:
                             original_download_dir = '.'
+                        playlist_dir = os.path.join(original_download_dir, safe_playlist_name)
                         self.options['outtmpl'] = os.path.join(
-                            original_download_dir, safe_playlist_name, '%(title)s.%(ext)s')
+                            playlist_dir, '%(title)s.%(ext)s')
                         self.options['yes_playlist'] = True
                         self.options['ignoreerrors'] = True
+                        thumb_url = _extract_thumbnail_url(info)
+                        if thumb_url:
+                            data = _fetch_thumbnail_bytes(thumb_url)
+                            if data:
+                                self.thumbnail_signal.emit(data)
+                                if self.options.get('writethumbnail'):
+                                    _save_playlist_folder_cover(data, playlist_dir)
+                elif info:
+                    vid_title = info.get('title')
+                    if vid_title:
+                        self.title_signal.emit(vid_title)
+                    thumb_url = _extract_thumbnail_url(info)
+                    if thumb_url:
+                        data = _fetch_thumbnail_bytes(thumb_url)
+                        if data:
+                            self.thumbnail_signal.emit(data)
             self._raise_if_cancelled()
             self.ydl_instance = yt_dlp.YoutubeDL(self.options)
             with self.ydl_instance as ydl:
@@ -361,6 +485,20 @@ class DownloadWorker(QObject):
         if self._is_paused:
             self._wait_while_paused()
             self._raise_if_cancelled()
+        if self.is_playlist:
+            info_dict = d.get('info_dict') or {}
+            vid_id = info_dict.get('id') or info_dict.get('title')
+            if vid_id and vid_id != self._last_vid_id:
+                self._last_vid_id = vid_id
+                vtitle = info_dict.get('title') or ''
+                idx = info_dict.get('playlist_index')
+                total = info_dict.get('n_entries') or info_dict.get('playlist_count')
+                if vtitle:
+                    if idx and total:
+                        self.title_signal.emit(f'{self._playlist_title}  •  [{idx}/{total}] {vtitle}')
+                    else:
+                        self.title_signal.emit(vtitle)
+                self._emit_thumb_async(_extract_thumbnail_url(info_dict))
         self.progress_signal.emit(dict(d))
 
     def postprocessor_hook(self, d):
@@ -374,6 +512,8 @@ class DownloadWorker(QObject):
                 phase = 'Merging'
             elif 'ExtractAudio' in pp or 'VideoConvertor' in pp:
                 phase = 'Converting'
+            elif 'Thumbnail' in pp:
+                phase = 'Embedding Art'
             else:
                 phase = 'Processing'
             self.phase_signal.emit(phase)
@@ -417,17 +557,11 @@ class PreviewWorker(QObject):
             }
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(self.url, download=False)
-                thumbnail_url = info.get('thumbnail', '')
-                if not thumbnail_url and info.get('thumbnails'):
-                    thumbnail_url = info['thumbnails'][-1].get('url', '')
-                if not thumbnail_url and isinstance(info.get('entries'), list) and info['entries']:
-                    first = info['entries'][0] or {}
-                    thumbnail_url = first.get('thumbnail', '')
-                    if not thumbnail_url and first.get('thumbnails'):
-                        thumbnail_url = first['thumbnails'][-1].get('url', '')
+                thumbnail_url = _extract_thumbnail_url(info)
                 if thumbnail_url:
-                    with urllib.request.urlopen(thumbnail_url, timeout=10) as response:
-                        info['thumbnail_data'] = response.read()
+                    thumb_data = _fetch_thumbnail_bytes(thumbnail_url, timeout=10)
+                    if thumb_data:
+                        info['thumbnail_data'] = thumb_data
                 self.preview_ready.emit(info)
         except Exception as e:
             self.error_signal.emit(f"Failed to fetch info for '{self.url}': {str(e)}")
@@ -669,7 +803,9 @@ def _extract_preview_format_pills(info):
     return pills
 
 
-def build_download_options(download_path, fmt, quality, audio, multi_threading=True, auto_convert=True):
+def build_download_options(download_path, fmt, quality, audio,
+                           multi_threading=True, auto_convert=True,
+                           embed_thumbnails=True):
     """Turn the Format / Quality / Audio choices into yt-dlp options."""
     options = {
         'outtmpl': os.path.join(download_path, '%(title)s.%(ext)s'),
@@ -686,10 +822,15 @@ def build_download_options(download_path, fmt, quality, audio, multi_threading=T
         options['format'] = 'bestaudio/best'
         options['extract_audio'] = True
         options['audio_format'] = 'mp3'
-        options['postprocessors'] = [
+        pps = [
             {'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3', 'preferredquality': audio_kbps},
             {'key': 'FFmpegMetadata'},
         ]
+        if embed_thumbnails:
+            options['writethumbnail'] = True
+            pps.append({'key': 'FFmpegThumbnailsConvertor', 'format': 'jpg'})
+            pps.append({'key': 'EmbedThumbnail', 'already_have_thumbnail': False})
+        options['postprocessors'] = pps
     else:
         if quality.startswith('Best'):
             options['format'] = ('bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best'
@@ -701,9 +842,21 @@ def build_download_options(download_path, fmt, quality, audio, multi_threading=T
                 f'bestvideo[ext=mp4][height<={h}]+bestaudio[ext=m4a]/best[ext=mp4]/best'
                 if auto_convert else f'bestvideo[height<={h}]+bestaudio/best'
             )
+        pps = []
         if auto_convert:
             options['merge_output_format'] = 'mp4'
-            options['postprocessor_args'] = {'ffmpeg': ['-b:a', f'{audio_kbps}k']}
+            # Scope -b:a strictly to Merger so EmbedThumbnail's ffmpeg pass isn't affected
+            options['postprocessor_args'] = {'merger': ['-b:a', f'{audio_kbps}k']}
+        if embed_thumbnails:
+            options['writethumbnail'] = True
+            options['merge_output_format'] = 'mp4'
+            if not auto_convert:
+                pps.append({'key': 'FFmpegVideoRemuxer', 'preferedformat': 'mp4'})
+            pps.append({'key': 'FFmpegMetadata'})
+            pps.append({'key': 'FFmpegThumbnailsConvertor', 'format': 'jpg'})
+            pps.append({'key': 'EmbedThumbnail', 'already_have_thumbnail': False})
+        if pps:
+            options['postprocessors'] = pps
     return options
 
 
@@ -716,6 +869,8 @@ def build_download_options(download_path, fmt, quality, audio, multi_threading=T
 class DownloadTask(QObject):
     progress_changed = pyqtSignal(float, str)   # percent, speed text
     status_changed = pyqtSignal(str)
+    thumbnail_changed = pyqtSignal()
+    title_changed = pyqtSignal(str)
     finished = pyqtSignal(bool, str)            # success, message
 
     def __init__(self, url, options, title, subtitle, thumb_pixmap=None,
@@ -758,6 +913,8 @@ class DownloadTask(QObject):
         self.worker.resumed_signal.connect(lambda: self._set_status('Downloading'))
         self.worker.playlist_name_signal.connect(
             lambda name: self._set_status(f'Playlist: {name}'))
+        self.worker.thumbnail_signal.connect(self._on_thumbnail_bytes)
+        self.worker.title_signal.connect(self._on_title)
 
         self.worker.finished_signal.connect(self.thread.quit)
         self.worker.error_signal.connect(self.thread.quit)
@@ -795,6 +952,8 @@ class DownloadTask(QObject):
             return 'Merging video & audio streams…'
         if st == 'Converting':
             return 'Converting media with ffmpeg…'
+        if st == 'Embedding Art':
+            return 'Embedding thumbnail cover art…'
         if st == 'Processing':
             return 'Finalizing file…'
         if st == 'Paused':
@@ -855,6 +1014,19 @@ class DownloadTask(QObject):
             if size_text:
                 self.size_text = size_text
             self.progress_changed.emit(percent, self.speed)
+
+    def _on_thumbnail_bytes(self, data):
+        if not data:
+            return
+        pm = QPixmap()
+        if pm.loadFromData(data):
+            self.thumb_pixmap = pm
+            self.thumbnail_changed.emit()
+
+    def _on_title(self, title):
+        if title and title != self.title:
+            self.title = title
+            self.title_changed.emit(title)
 
     def _on_finished(self, is_playlist):
         if self.status in TERMINAL_STATUSES:
@@ -1978,7 +2150,7 @@ class ToggleSwitch(QAbstractButton):
 # Animated "Arcane Energy" progress bar
 # ---------------------------------------------------------------------------
 
-INDETERMINATE_PHASES = ('Fetching', 'Merging', 'Converting', 'Processing', 'Converting...')
+INDETERMINATE_PHASES = ('Fetching', 'Merging', 'Converting', 'Embedding Art', 'Processing', 'Converting...')
 
 
 def _is_animated_phase(status):
@@ -2211,6 +2383,8 @@ class DownloadItemWidget(QFrame):
             right_col.addWidget(open_btn)
 
         layout.addLayout(right_col)
+        task.thumbnail_changed.connect(self._on_thumbnail)
+        task.title_changed.connect(self._on_title)
 
     def _apply_phase_style(self, status):
         st = status or 'Queued'
@@ -2278,6 +2452,13 @@ class DownloadItemWidget(QFrame):
         else:
             self.percent_lbl.setText(f'{int(percent)}%')
         self.telemetry_lbl.setText(self.task.telemetry_text())
+
+    def _on_thumbnail(self):
+        if self.task.thumb_pixmap is not None and not self.task.thumb_pixmap.isNull():
+            self.thumb.setPixmap(_round_pixmap(self.task.thumb_pixmap, 56, 56, 10))
+
+    def _on_title(self, title):
+        self.title_lbl.setText(title)
 
     def _on_status(self, status):
         self._apply_phase_style(status)
@@ -2692,6 +2873,7 @@ class VideoDownloader(QWidget):
         self.default_audio = self.settings.value('default_audio', self.AUDIO_OPTIONS[0])
         self.auto_convert = self._bool(self.settings.value('auto_convert', True))
         self.multi_threading = self._bool(self.settings.value('multi_threading', True))
+        self.embed_thumbnails = self._bool(self.settings.value('embed_thumbnails', True))
         self.notify_complete = self._bool(self.settings.value('notify_complete', True))
         self.auto_update_ytdlp = self._bool(self.settings.value('auto_update_ytdlp', True))
         self.minimize_to_tray = self._bool(self.settings.value('minimize_to_tray', False))
@@ -2775,6 +2957,7 @@ class VideoDownloader(QWidget):
             return
         cutoff = time.time() - days * 86400
         kept = []
+        removed = []
         for entry in self.history:
             try:
                 ts = time.mktime(time.strptime(entry.get('date', ''), '%Y-%m-%d %H:%M'))
@@ -2782,7 +2965,11 @@ class VideoDownloader(QWidget):
                 ts = time.time()
             if ts >= cutoff:
                 kept.append(entry)
-        if len(kept) != len(self.history):
+            else:
+                removed.append(entry)
+        if removed:
+            for entry in removed:
+                _cleanup_cached_thumb(entry.get('thumb'))
             self.history = kept
             self._save_history()
 
@@ -3835,7 +4022,8 @@ class VideoDownloader(QWidget):
             for url in urls:
                 options = build_download_options(
                     self.download_path, fmt, quality, audio,
-                    self.multi_threading, self.auto_convert)
+                    self.multi_threading, self.auto_convert,
+                    embed_thumbnails=self.embed_thumbnails)
                 self._queue_task(url, options, url, subtitle)
             self.batch_input.clear()
             return
@@ -3845,7 +4033,9 @@ class VideoDownloader(QWidget):
             QMessageBox.warning(self, 'Input Needed', 'Please paste a video URL first!')
             return
         options = build_download_options(
-            self.download_path, fmt, quality, audio, self.multi_threading, self.auto_convert)
+            self.download_path, fmt, quality, audio,
+            self.multi_threading, self.auto_convert,
+            embed_thumbnails=self.embed_thumbnails)
 
         title = url
         thumb_pixmap = None
@@ -3893,6 +4083,7 @@ class VideoDownloader(QWidget):
 
         if self.keep_history:
             status = 'Completed' if success else ('Cancelled' if message == 'Cancelled' else 'Failed')
+            thumb_path = _save_cached_thumb(task.thumb_pixmap)
             entry = {
                 'title': task.title,
                 'url': task.url,
@@ -3900,6 +4091,7 @@ class VideoDownloader(QWidget):
                 'status': status,
                 'path': task.save_path,
                 'date': time.strftime('%Y-%m-%d %H:%M'),
+                'thumb': thumb_path,
             }
             self.history.insert(0, entry)
             self._save_history()
@@ -4054,6 +4246,7 @@ class VideoDownloader(QWidget):
 
     def _remove_history_entry(self, entry):
         if entry in self.history:
+            _cleanup_cached_thumb(entry.get('thumb'))
             self.history.remove(entry)
             self._save_history()
             self.refresh_history_list()
@@ -4095,22 +4288,38 @@ class VideoDownloader(QWidget):
         h = QHBoxLayout(row)
         h.setContentsMargins(12, 12, 12, 12)
         h.setSpacing(10)
+        thumb_lbl = QLabel()
+        thumb_lbl.setFixedSize(48, 48)
+        thumb_lbl.setScaledContents(True)
+        tpath = entry.get('thumb') or ''
+        tpm = QPixmap(tpath) if (tpath and os.path.isfile(tpath)) else QPixmap()
+        if not tpm.isNull():
+            thumb_lbl.setPixmap(_round_pixmap(tpm, 48, 48, 9))
+        else:
+            thumb_lbl.setPixmap(make_placeholder_pixmap(48, 48))
+        h.addWidget(thumb_lbl)
+
         completed = entry.get('status') == 'Completed'
-        icon = QLabel()
-        icon.setProperty('wiz_icon', 'circle-check' if completed else 'circle-x')
-        icon.setProperty('wiz_icon_size', 16)
-        icon.setProperty('wiz_icon_color', '#22c55e' if completed else '#ef4444')
-        apply_widget_icon(icon)
-        h.addWidget(icon)
         info = QVBoxLayout()
-        info.setSpacing(2)
+        info.setSpacing(3)
         title = QLabel(entry.get('title', 'Untitled'))
         title.setObjectName('itemTitle')
         title.setWordWrap(True)
+        info.addWidget(title)
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(0, 0, 0, 0)
+        meta_row.setSpacing(6)
+        st_icon = QLabel()
+        st_icon.setProperty('wiz_icon', 'circle-check' if completed else 'circle-x')
+        st_icon.setProperty('wiz_icon_size', 13)
+        st_icon.setProperty('wiz_icon_color', '#22c55e' if completed else '#ef4444')
+        apply_widget_icon(st_icon)
+        meta_row.addWidget(st_icon)
         meta = QLabel(f"{entry.get('subtitle', '')}  \u2022  {entry.get('date', '')}")
         meta.setObjectName('itemMeta')
-        info.addWidget(title)
-        info.addWidget(meta)
+        meta_row.addWidget(meta)
+        meta_row.addStretch()
+        info.addLayout(meta_row)
         h.addLayout(info, 1)
 
         actions = QHBoxLayout()
@@ -4159,6 +4368,8 @@ class VideoDownloader(QWidget):
         resp = QMessageBox.question(
             self, 'Clear History', 'Delete all download history? This cannot be undone.')
         if resp == QMessageBox.StandardButton.Yes:
+            for entry in self.history:
+                _cleanup_cached_thumb(entry.get('thumb'))
             self.history.clear()
             self._save_history()
             self.refresh_history_list()
@@ -4246,6 +4457,12 @@ class VideoDownloader(QWidget):
         dc.addLayout(self._toggle_row(
             'Multi-Threading', 'Use multiple connections for faster downloads',
             self.settings_multi_thread_toggle))
+
+        self.embed_thumb_toggle = ToggleSwitch(checked=self.embed_thumbnails)
+        self.embed_thumb_toggle.toggled.connect(self._on_embed_thumb_toggled)
+        dc.addLayout(self._toggle_row(
+            'Embed Thumbnails', 'Embed cover art into downloaded MP4, MP3, and playlist files',
+            self.embed_thumb_toggle))
 
         layout.addWidget(dl_card)
 
@@ -4453,6 +4670,10 @@ class VideoDownloader(QWidget):
     def _on_multi_thread_toggled(self, checked):
         self.multi_threading = checked
         self.settings.setValue('multi_threading', checked)
+
+    def _on_embed_thumb_toggled(self, checked):
+        self.embed_thumbnails = checked
+        self.settings.setValue('embed_thumbnails', checked)
 
     def _on_concurrency_changed(self, value):
         self.max_concurrent = value
