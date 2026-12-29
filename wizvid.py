@@ -410,9 +410,21 @@ class PreviewWorker(QObject):
 
     def run(self):
         try:
-            with yt_dlp.YoutubeDL({'quiet': True, 'socket_timeout': 10}) as ydl:
+            ydl_opts = {
+                'quiet': True,
+                'socket_timeout': 10,
+                'extract_flat': 'in_playlist',
+            }
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(self.url, download=False)
                 thumbnail_url = info.get('thumbnail', '')
+                if not thumbnail_url and info.get('thumbnails'):
+                    thumbnail_url = info['thumbnails'][-1].get('url', '')
+                if not thumbnail_url and isinstance(info.get('entries'), list) and info['entries']:
+                    first = info['entries'][0] or {}
+                    thumbnail_url = first.get('thumbnail', '')
+                    if not thumbnail_url and first.get('thumbnails'):
+                        thumbnail_url = first['thumbnails'][-1].get('url', '')
                 if thumbnail_url:
                     with urllib.request.urlopen(thumbnail_url, timeout=10) as response:
                         info['thumbnail_data'] = response.read()
@@ -560,6 +572,101 @@ def _is_clipboard_media_url(url):
     except Exception:
         return False
     return any(seg in path_lower for seg in ('/watch', '/video', '/reel', '/shorts', '/clip'))
+
+
+PREVIEW_QUALITY_TIERS = (
+    (2160, '2160p (4K)', '4K'),
+    (1440, '1440p (2K)', '2K'),
+    (1080, '1080p (Full HD)', '1080p'),
+    (720, '720p (HD)', '720p'),
+    (480, '480p (SD)', '480p'),
+    (360, '360p', '360p'),
+)
+
+
+def _estimate_format_size(fmt, duration):
+    sz = fmt.get('filesize') or fmt.get('filesize_approx')
+    if sz:
+        try:
+            if float(sz) > 0:
+                return float(sz)
+        except (TypeError, ValueError):
+            pass
+    tbr = fmt.get('tbr') or fmt.get('abr') or fmt.get('vbr')
+    if tbr and duration > 0:
+        try:
+            est = float(tbr) * 1000.0 / 8.0 * float(duration)
+            if est > 0:
+                return est
+        except (TypeError, ValueError):
+            pass
+    return 0.0
+
+
+def _extract_preview_format_pills(info):
+    """Return up to 4 clickable format/size pill dicts from yt-dlp info."""
+    formats = info.get('formats') or []
+    if not formats:
+        return []
+    try:
+        duration = float(info.get('duration') or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+
+    best_audio_sz = 0.0
+    for f in formats:
+        vcodec = f.get('vcodec')
+        acodec = f.get('acodec')
+        if vcodec == 'none' and acodec and acodec != 'none':
+            sz = _estimate_format_size(f, duration)
+            if sz > best_audio_sz:
+                best_audio_sz = sz
+
+    tier_best = {}
+    for f in formats:
+        vcodec = f.get('vcodec')
+        if not vcodec or vcodec == 'none':
+            continue
+        height = f.get('height') or 0
+        try:
+            height = int(height)
+        except (TypeError, ValueError):
+            continue
+        matched = None
+        for min_h, combo_opt, short_lbl in PREVIEW_QUALITY_TIERS:
+            if height >= min_h:
+                matched = (min_h, combo_opt, short_lbl)
+                break
+        if matched is None:
+            continue
+        min_h, combo_opt, short_lbl = matched
+        sz = _estimate_format_size(f, duration)
+        has_audio = bool(f.get('acodec') and f.get('acodec') != 'none')
+        total_sz = sz if (has_audio or sz <= 0) else (sz + best_audio_sz)
+        # Prefer mp4 and largest estimated bitrate/size within the tier
+        score = (1 if f.get('ext') == 'mp4' else 0, total_sz)
+        prev = tier_best.get(min_h)
+        if prev is None or score > prev[0]:
+            tier_best[min_h] = (score, combo_opt, short_lbl, total_sz)
+
+    pills = []
+    for min_h in sorted(tier_best.keys(), reverse=True)[:3]:
+        _, combo_opt, short_lbl, total_sz = tier_best[min_h]
+        sz_str = _format_bytes(total_sz)
+        pills.append({
+            'mode': 'video',
+            'quality': combo_opt,
+            'label': f'{short_lbl} • {sz_str}' if sz_str else short_lbl,
+        })
+
+    if best_audio_sz > 0 or pills:
+        aud_str = _format_bytes(best_audio_sz)
+        pills.append({
+            'mode': 'audio',
+            'quality': None,
+            'label': f'MP3 • {aud_str}' if aud_str else 'Audio MP3',
+        })
+    return pills
 
 
 def build_download_options(download_path, fmt, quality, audio, multi_threading=True, auto_convert=True):
@@ -1085,6 +1192,34 @@ def build_stylesheet(t):
         }}
         QPushButton#chipCloseBtn:hover {{
             background-color: {t['hover_bg']};
+        }}
+        QPushButton#formatPill {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 7px;
+            padding: 3px 9px;
+            color: {t['muted']};
+            font-size: 11px;
+            font-weight: 600;
+        }}
+        QPushButton#formatPill:hover {{
+            border: 1px solid {t['border_strong']};
+            color: {t['text']};
+        }}
+        QPushButton#formatPill:checked {{
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            color: {t['text']};
+            font-weight: 700;
+        }}
+        QLabel#playlistBadge {{
+            background-color: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            border-radius: 7px;
+            padding: 2px 8px;
+            color: {t['accent1']};
+            font-size: 10.5px;
+            font-weight: 700;
         }}
         QFrame#statTile {{
             background-color: {t['card']};
@@ -2581,6 +2716,8 @@ class VideoDownloader(QWidget):
         self._ytdlp_check_manual = False
         self._clipboard_url = ''
         self._dismissed_clipboard_url = ''
+        self.history_filter = 'all'
+        self._preview_pill_widgets = []
 
         self.init_ui()
         self.apply_theme(self.theme_name)
@@ -3072,33 +3209,52 @@ class VideoDownloader(QWidget):
         self.preview_card = QFrame()
         self.preview_card.setObjectName('previewCard')
         self.preview_card.setVisible(False)
-        pc_layout = QHBoxLayout(self.preview_card)
-        pc_layout.setContentsMargins(12, 12, 12, 12)
-        pc_layout.setSpacing(14)
+        pc_outer = QVBoxLayout(self.preview_card)
+        pc_outer.setContentsMargins(12, 12, 12, 12)
+        pc_outer.setSpacing(10)
+
+        pc_top = QHBoxLayout()
+        pc_top.setSpacing(14)
         self.preview_thumb = QLabel()
         self.preview_thumb.setFixedSize(150, 88)
-        pc_layout.addWidget(self.preview_thumb)
+        pc_top.addWidget(self.preview_thumb)
         pc_text = QVBoxLayout()
         pc_text.setSpacing(4)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
         self.preview_title = QLabel('')
         self.preview_title.setObjectName('itemTitle')
         self.preview_title.setWordWrap(True)
+        title_row.addWidget(self.preview_title, 1)
+        self.preview_playlist_badge = QLabel('')
+        self.preview_playlist_badge.setObjectName('playlistBadge')
+        self.preview_playlist_badge.setVisible(False)
+        title_row.addWidget(self.preview_playlist_badge, 0, Qt.AlignmentFlag.AlignTop)
+        pc_text.addLayout(title_row)
         self.preview_meta = QLabel('')
         self.preview_meta.setObjectName('itemMeta')
         self.preview_desc = QLabel('')
         self.preview_desc.setObjectName('muted')
         self.preview_desc.setWordWrap(True)
-        pc_text.addWidget(self.preview_title)
         pc_text.addWidget(self.preview_meta)
         pc_text.addWidget(self.preview_desc)
-        pc_layout.addLayout(pc_text, 1)
+        pc_top.addLayout(pc_text, 1)
         self.preview_close_btn = QPushButton()
         self.preview_close_btn.setObjectName('iconBtn')
         self.preview_close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_close_btn.setToolTip('Dismiss preview')
         set_btn_icon(self.preview_close_btn, 'x', 13, 'muted')
         self.preview_close_btn.clicked.connect(self._dismiss_preview)
-        pc_layout.addWidget(self.preview_close_btn, 0, Qt.AlignmentFlag.AlignTop)
+        pc_top.addWidget(self.preview_close_btn, 0, Qt.AlignmentFlag.AlignTop)
+        pc_outer.addLayout(pc_top)
+
+        self.preview_pills_wrap = QWidget()
+        self.preview_pills_layout = QHBoxLayout(self.preview_pills_wrap)
+        self.preview_pills_layout.setContentsMargins(0, 0, 0, 0)
+        self.preview_pills_layout.setSpacing(6)
+        self.preview_pills_layout.addStretch()
+        self.preview_pills_wrap.setVisible(False)
+        pc_outer.addWidget(self.preview_pills_wrap)
         hc.addWidget(self.preview_card)
 
         # Compact single-row controls: Format segment | Quality/Bitrate | Save to
@@ -3572,8 +3728,39 @@ class VideoDownloader(QWidget):
         self.preview_thread.finished.connect(self.preview_thread.deleteLater)
         self.preview_thread.start()
 
+    def _clear_preview_pills(self):
+        while self.preview_pills_layout.count() > 1:
+            item = self.preview_pills_layout.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self._preview_pill_widgets = []
+
+    def _sync_preview_pill_checks(self):
+        is_video = self.default_format.startswith('MP4')
+        cur_qual = self.quality_combo.currentText()
+        for btn, pill in self._preview_pill_widgets:
+            checked = (pill['mode'] == 'audio' and not is_video) or (
+                pill['mode'] == 'video' and is_video and pill['quality'] == cur_qual)
+            btn.setChecked(checked)
+
+    def _apply_preview_format_pill(self, pill):
+        if pill['mode'] == 'audio':
+            self._on_settings_format_changed(self.FORMAT_OPTIONS[1])
+        else:
+            self._on_settings_format_changed(self.FORMAT_OPTIONS[0])
+            idx = self.quality_combo.findText(pill['quality'])
+            if idx != -1:
+                self.quality_combo.setCurrentIndex(idx)
+        self._sync_preview_pill_checks()
+
     def _dismiss_preview(self):
         self.current_preview = None
+        self._clear_preview_pills()
+        self.preview_pills_wrap.setVisible(False)
+        self.preview_playlist_badge.setVisible(False)
         self.preview_card.setVisible(False)
 
     def _on_preview_ready(self, info):
@@ -3587,13 +3774,45 @@ class VideoDownloader(QWidget):
             pixmap = make_placeholder_pixmap(150, 90)
         self.preview_thumb.setPixmap(_round_pixmap(pixmap, 150, 88, 10))
         self.preview_title.setText(info.get('title', 'Unknown title'))
-        duration = int(info.get('duration') or 0)
-        minutes, seconds = divmod(duration, 60)
-        extractor = info.get('extractor_key') or 'Source'
-        height = info.get('height')
-        quality_txt = f'{height}p' if height else ''
-        meta_parts = [p for p in [extractor, f'{minutes}:{seconds:02d}', quality_txt] if p]
-        self.preview_meta.setText('  \u2022  '.join(meta_parts))
+
+        is_playlist = info.get('_type') == 'playlist' or isinstance(info.get('entries'), list)
+        self._clear_preview_pills()
+        if is_playlist:
+            entries = info.get('entries')
+            count = info.get('playlist_count') or (len(entries) if isinstance(entries, list) else 0)
+            badge_txt = f'Playlist • {count} video{"s" if count != 1 else ""}' if count else 'Playlist'
+            self.preview_playlist_badge.setText(badge_txt)
+            self.preview_playlist_badge.setVisible(True)
+            self.preview_pills_wrap.setVisible(False)
+            extractor = info.get('extractor_key') or 'Playlist'
+            uploader = info.get('uploader') or info.get('channel') or ''
+            meta_parts = [p for p in [extractor, uploader] if p]
+            self.preview_meta.setText('  \u2022  '.join(meta_parts))
+        else:
+            self.preview_playlist_badge.setVisible(False)
+            duration = int(info.get('duration') or 0)
+            minutes, seconds = divmod(duration, 60)
+            extractor = info.get('extractor_key') or 'Source'
+            height = info.get('height')
+            quality_txt = f'{height}p' if height else ''
+            dur_txt = f'{minutes}:{seconds:02d}' if duration > 0 else ''
+            meta_parts = [p for p in [extractor, dur_txt, quality_txt] if p]
+            self.preview_meta.setText('  \u2022  '.join(meta_parts))
+            pills = _extract_preview_format_pills(info)
+            if pills:
+                for i, pill in enumerate(pills):
+                    btn = QPushButton(pill['label'])
+                    btn.setObjectName('formatPill')
+                    btn.setCheckable(True)
+                    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn.clicked.connect(lambda _=False, p=pill: self._apply_preview_format_pill(p))
+                    self.preview_pills_layout.insertWidget(i, btn)
+                    self._preview_pill_widgets.append((btn, pill))
+                self._sync_preview_pill_checks()
+                self.preview_pills_wrap.setVisible(True)
+            else:
+                self.preview_pills_wrap.setVisible(False)
+
         self.preview_desc.setText((info.get('description') or '')[:180])
         self.preview_card.setVisible(True)
 
@@ -3746,9 +3965,98 @@ class VideoDownloader(QWidget):
         sub.setObjectName('muted')
         layout.addWidget(sub)
 
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(12)
+        self.history_search_input = QLineEdit()
+        self.history_search_input.setPlaceholderText('Search history by title, format, or URL...')
+        self.history_search_input.setClearButtonEnabled(True)
+        self.history_search_input.setFixedHeight(38)
+        self.history_search_input.textChanged.connect(self._rebuild_history_list)
+        toolbar.addWidget(self.history_search_input, 1)
+
+        filt_track = QFrame()
+        filt_track.setObjectName('segmentTrack')
+        filt_track.setFixedHeight(38)
+        ft = QHBoxLayout(filt_track)
+        ft.setContentsMargins(3, 3, 3, 3)
+        ft.setSpacing(2)
+        self.history_filter_btns = {}
+        for mode, lbl in (('all', 'All'), ('video', 'Video'), ('audio', 'Audio')):
+            btn = QPushButton(lbl)
+            btn.setObjectName('segmentBtn')
+            btn.setCheckable(True)
+            btn.setChecked(mode == self.history_filter)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, m=mode: self._set_history_filter(m))
+            ft.addWidget(btn)
+            self.history_filter_btns[mode] = btn
+        toolbar.addWidget(filt_track)
+
+        self.history_count_lbl = QLabel('')
+        self.history_count_lbl.setObjectName('itemMeta')
+        self.history_count_lbl.setMinimumWidth(54)
+        self.history_count_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        toolbar.addWidget(self.history_count_lbl)
+        layout.addLayout(toolbar)
+
         self.history_container, self.history_layout = self._make_list_container()
         layout.addWidget(self.history_container, 1)
         return page
+
+    def _set_history_filter(self, mode):
+        self.history_filter = mode
+        if hasattr(self, 'history_filter_btns'):
+            for m, btn in self.history_filter_btns.items():
+                btn.setChecked(m == mode)
+        self._rebuild_history_list()
+
+    def _filtered_history(self):
+        query = ''
+        if hasattr(self, 'history_search_input'):
+            query = self.history_search_input.text().strip().lower()
+        mode = self.history_filter
+        matched = []
+        for entry in self.history:
+            sub = str(entry.get('subtitle', '')).upper()
+            if mode == 'video' and 'MP4' not in sub and 'VIDEO' not in sub:
+                continue
+            if mode == 'audio' and 'MP3' not in sub and 'AUDIO' not in sub:
+                continue
+            if query:
+                haystack = ' '.join(str(entry.get(k, '')) for k in ('title', 'subtitle', 'url', 'date')).lower()
+                if query not in haystack:
+                    continue
+            matched.append(entry)
+        return matched
+
+    def _redownload_history_entry(self, url):
+        if not url:
+            return
+        self.switch_page('home')
+        if self.batch_toggle_btn.isChecked():
+            self.batch_toggle_btn.setChecked(False)
+        self.url_input.setText(url)
+        self._dismissed_clipboard_url = url
+        self.clipboard_chip.setVisible(False)
+        if self.parse_btn.isEnabled():
+            self.parse_url()
+
+    def _copy_history_url(self, url):
+        if not url:
+            return
+        self._dismissed_clipboard_url = url
+        try:
+            QApplication.clipboard().setText(url)
+        except Exception:
+            pass
+        if hasattr(self, 'clipboard_chip'):
+            self.clipboard_chip.setVisible(False)
+
+    def _remove_history_entry(self, entry):
+        if entry in self.history:
+            self.history.remove(entry)
+            self._save_history()
+            self.refresh_history_list()
 
     def _rebuild_history_list(self):
         layout = self.history_layout
@@ -3759,13 +4067,26 @@ class VideoDownloader(QWidget):
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
-        if not self.history:
+        filtered = self._filtered_history()
+        total = len(self.history)
+        if hasattr(self, 'history_count_lbl'):
+            if len(filtered) == total:
+                self.history_count_lbl.setText(f'{total} item{"s" if total != 1 else ""}')
+            else:
+                self.history_count_lbl.setText(f'{len(filtered)} of {total}')
+        if not total:
             layout.insertWidget(
                 0, self._make_empty_state(
                     'history', 'No download history yet',
                     'Finished downloads will automatically appear here.'))
             return
-        for i, entry in enumerate(self.history):
+        if not filtered:
+            layout.insertWidget(
+                0, self._make_empty_state(
+                    'history', 'No matching downloads',
+                    'Try a different search term or clear your filter.'))
+            return
+        for i, entry in enumerate(filtered):
             layout.insertWidget(i, self._make_history_row(entry))
 
     def _make_history_row(self, entry):
@@ -3773,6 +4094,7 @@ class VideoDownloader(QWidget):
         row.setObjectName('downloadItem')
         h = QHBoxLayout(row)
         h.setContentsMargins(12, 12, 12, 12)
+        h.setSpacing(10)
         completed = entry.get('status') == 'Completed'
         icon = QLabel()
         icon.setProperty('wiz_icon', 'circle-check' if completed else 'circle-x')
@@ -3781,6 +4103,7 @@ class VideoDownloader(QWidget):
         apply_widget_icon(icon)
         h.addWidget(icon)
         info = QVBoxLayout()
+        info.setSpacing(2)
         title = QLabel(entry.get('title', 'Untitled'))
         title.setObjectName('itemTitle')
         title.setWordWrap(True)
@@ -3789,14 +4112,45 @@ class VideoDownloader(QWidget):
         info.addWidget(title)
         info.addWidget(meta)
         h.addLayout(info, 1)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        url = entry.get('url') or ''
+        if url:
+            redl_btn = QPushButton()
+            redl_btn.setObjectName('iconBtn')
+            redl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            redl_btn.setToolTip('Re-download (load URL on Home)')
+            set_btn_icon(redl_btn, 'rotate-ccw', 14, 'accent1')
+            redl_btn.clicked.connect(lambda _=False, u=url: self._redownload_history_entry(u))
+            actions.addWidget(redl_btn)
+
+            copy_btn = QPushButton()
+            copy_btn.setObjectName('iconBtn')
+            copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            copy_btn.setToolTip('Copy link')
+            set_btn_icon(copy_btn, 'link', 14, 'muted')
+            copy_btn.clicked.connect(lambda _=False, u=url: self._copy_history_url(u))
+            actions.addWidget(copy_btn)
+
         open_btn = QPushButton()
         open_btn.setObjectName('iconBtn')
         open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         open_btn.setToolTip('Open download folder')
-        set_btn_icon(open_btn, 'folder-open', 15, 'text')
+        set_btn_icon(open_btn, 'folder-open', 14, 'text')
         path = entry.get('path') or os.path.expanduser('~')
         open_btn.clicked.connect(lambda checked=False, p=path: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
-        h.addWidget(open_btn)
+        actions.addWidget(open_btn)
+
+        remove_btn = QPushButton()
+        remove_btn.setObjectName('iconBtn')
+        remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        remove_btn.setToolTip('Remove from history')
+        set_btn_icon(remove_btn, 'x', 13, 'muted')
+        remove_btn.clicked.connect(lambda _=False, e=entry: self._remove_history_entry(e))
+        actions.addWidget(remove_btn)
+
+        h.addLayout(actions)
         return row
 
     def _clear_history(self):
@@ -4079,10 +4433,14 @@ class VideoDownloader(QWidget):
             self.quality_combo.setVisible(is_video)
         if hasattr(self, 'audio_combo'):
             self.audio_combo.setVisible(not is_video)
+        if getattr(self, '_preview_pill_widgets', None):
+            self._sync_preview_pill_checks()
 
     def _on_settings_quality_changed(self, text):
         self.default_quality = text
         self.settings.setValue('default_quality', text)
+        if getattr(self, '_preview_pill_widgets', None):
+            self._sync_preview_pill_checks()
 
     def _on_settings_audio_changed(self, text):
         self.default_audio = text
