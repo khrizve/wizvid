@@ -837,6 +837,24 @@ THEMES = {
     ),
 }
 
+THEME_BANNERS = {
+    'Fantasy Purple': ('assets/wizvid_banner1.png', 'Arcane Citadel'),
+    'Midnight Blue': ('assets/banners/midnight_blue.jpg', 'Sapphire Fjord'),
+    'Dark Forest': ('assets/banners/dark_forest.jpg', 'Emerald Sanctuary'),
+    'Crimson Dusk': ('assets/banners/crimson_dusk.jpg', 'Crimson Spire'),
+}
+
+
+def _resolve_banner_path(theme_name):
+    """Return (abs_image_path, realm_name) for a theme, falling back safely."""
+    root = os.path.dirname(os.path.abspath(__file__))
+    rel, realm = THEME_BANNERS.get(theme_name, THEME_BANNERS['Fantasy Purple'])
+    abs_path = os.path.join(root, rel)
+    if os.path.isfile(abs_path):
+        return abs_path, realm
+    fallback = os.path.join(root, 'assets', 'wizvid_banner1.png')
+    return fallback, realm
+
 
 def build_stylesheet(t):
     return f"""
@@ -1664,13 +1682,23 @@ class StepperControl(QFrame):
 
 
 class BannerWidget(QFrame):
-    """Banner frame with cover-fill scaling, refined vertical framing, subtle
-    bottom vignette, hairline border, and a compact frosted feature pill."""
+    """Banner frame with cover-fill scaling, smooth theme crossfade,
+    theme-matched bottom vignette, subtle accent-tinted border, and pills."""
 
-    def __init__(self, image_path, parent=None):
+    def __init__(self, image_path, realm_name='', parent=None):
         super().__init__(parent)
         self.setObjectName('banner')
+        self._current_path = image_path
         self._banner_pixmap = QPixmap(image_path)
+        self._prev_pixmap = None
+        self._fade = 1.0
+        self._fade_anim = QVariantAnimation(self)
+        self._fade_anim.setDuration(280)
+        self._fade_anim.setStartValue(0.0)
+        self._fade_anim.setEndValue(1.0)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade_anim.valueChanged.connect(self._on_fade)
+        self._fade_anim.finished.connect(self._on_fade_done)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
@@ -1680,7 +1708,56 @@ class BannerWidget(QFrame):
         badge.setObjectName('bannerPill')
         badge_row.addWidget(badge)
         badge_row.addStretch()
+        self.realm_pill = QLabel(realm_name)
+        self.realm_pill.setObjectName('bannerPill')
+        self.realm_pill.setVisible(bool(realm_name))
+        badge_row.addWidget(self.realm_pill)
         layout.addLayout(badge_row)
+
+    def set_banner(self, image_path, realm_name='', animate=True):
+        if realm_name:
+            self.realm_pill.setText(realm_name)
+            self.realm_pill.setVisible(True)
+        else:
+            self.realm_pill.setVisible(False)
+        if image_path == self._current_path and not self._banner_pixmap.isNull():
+            self.update()
+            return
+        new_pm = QPixmap(image_path)
+        if new_pm.isNull():
+            self.update()
+            return
+        self._fade_anim.stop()
+        if animate and not self._banner_pixmap.isNull():
+            self._prev_pixmap = self._banner_pixmap
+            self._banner_pixmap = new_pm
+            self._current_path = image_path
+            self._fade = 0.0
+            self._fade_anim.start()
+        else:
+            self._prev_pixmap = None
+            self._banner_pixmap = new_pm
+            self._current_path = image_path
+            self._fade = 1.0
+            self.update()
+
+    def _on_fade(self, val):
+        self._fade = float(val)
+        self.update()
+
+    def _on_fade_done(self):
+        self._prev_pixmap = None
+        self._fade = 1.0
+        self.update()
+
+    def _draw_cover(self, painter, pm):
+        scaled = pm.scaled(
+            self.size(),
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation)
+        x = (self.width() - scaled.width()) // 2
+        y = int((self.height() - scaled.height()) * 0.32)
+        painter.drawPixmap(x, y, scaled)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -1692,22 +1769,28 @@ class BannerWidget(QFrame):
         clip.addRoundedRect(rect, 16, 16)
         painter.setClipPath(clip)
 
-        if not self._banner_pixmap.isNull():
-            scaled = self._banner_pixmap.scaled(
-                self.size(),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation)
-            x = (self.width() - scaled.width()) // 2
-            y = int((self.height() - scaled.height()) * 0.32)
-            painter.drawPixmap(x, y, scaled)
+        if self._prev_pixmap is not None and not self._prev_pixmap.isNull() and self._fade < 1.0:
+            painter.setOpacity(1.0)
+            self._draw_cover(painter, self._prev_pixmap)
+            painter.setOpacity(self._fade)
+            if not self._banner_pixmap.isNull():
+                self._draw_cover(painter, self._banner_pixmap)
+            painter.setOpacity(1.0)
+        elif not self._banner_pixmap.isNull():
+            self._draw_cover(painter, self._banner_pixmap)
 
-        vignette = QLinearGradient(0, self.height() * 0.45, 0, self.height())
-        vignette.setColorAt(0.0, QColor(8, 11, 22, 0))
-        vignette.setColorAt(1.0, QColor(8, 11, 22, 184))
+        bg = QColor(_resolve_color('bg1'))
+        vignette = QLinearGradient(0, self.height() * 0.40, 0, self.height())
+        vignette.setColorAt(0.0, QColor(bg.red(), bg.green(), bg.blue(), 0))
+        vignette.setColorAt(1.0, QColor(bg.red(), bg.green(), bg.blue(), 210))
         painter.fillRect(self.rect(), vignette)
 
         painter.setClipping(False)
-        painter.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        acc = QColor(_resolve_color('accent1'))
+        border_grad = QLinearGradient(0, 0, 0, self.height())
+        border_grad.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 80))
+        border_grad.setColorAt(1.0, QColor(255, 255, 255, 26))
+        painter.setPen(QPen(QBrush(border_grad), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
         painter.end()
@@ -2882,11 +2965,10 @@ class VideoDownloader(QWidget):
         layout.setContentsMargins(0, 0, 4, 0)
         layout.setSpacing(18)
 
-        banner_path = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), 'assets', 'wizvid_banner1.png')
-        banner = BannerWidget(banner_path)
-        banner.setFixedHeight(148)
-        layout.addWidget(banner)
+        banner_path, realm_name = _resolve_banner_path(self.theme_name)
+        self.home_banner = BannerWidget(banner_path, realm_name)
+        self.home_banner.setFixedHeight(148)
+        layout.addWidget(self.home_banner)
 
         columns = QHBoxLayout()
         columns.setSpacing(18)
@@ -3951,6 +4033,9 @@ class VideoDownloader(QWidget):
             self.credit_lbl.setText(
                 f'<a href="https://rizve.netlify.app/" style="color:{CURRENT_THEME["accent1"]};">'
                 'Visit creator\'s page</a>')
+        if hasattr(self, 'home_banner'):
+            bpath, realm = _resolve_banner_path(name)
+            self.home_banner.set_banner(bpath, realm, animate=self.isVisible())
         self._refresh_icons()
 
     def _refresh_icons(self):
